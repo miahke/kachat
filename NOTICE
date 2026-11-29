@@ -65,4 +65,6 @@ Modified 2026-11-25: make /clear hide the currently loaded message rows in the a
 
 Modified 2026-11-28: protect initial group messages from being sent to the wrong conversation or a replaced session, and report interrupted group creation.
 
+Modified 2026-11-29: restrict Nymchat deep links to the documented HTTP and HTTPS schemes.
+
 Rust dependency license texts are provided in third_party/rust-licenses/.

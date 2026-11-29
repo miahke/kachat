@@ -166,6 +166,7 @@ NymLink? parseNymLink(String url) {
   }
 
   // Only http(s) links to a known Nymchat host carry deep links.
+  if (uri.scheme != 'http' && uri.scheme != 'https') return null;
   final host = uri.host.toLowerCase();
   if (!kNymLinkHosts.contains(host)) return null;
 
