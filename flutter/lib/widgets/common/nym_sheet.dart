@@ -461,8 +461,11 @@ class NymDiscardGuard extends StatelessWidget {
           nav.pop(result);
           return;
         }
+        final route = ModalRoute.of(context);
         final ok = await confirm(context);
-        if (ok && context.mounted) nav.pop(result);
+        if (ok && context.mounted && route?.isCurrent == true) {
+          nav.pop(result);
+        }
       },
       child: child,
     );

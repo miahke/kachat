@@ -568,9 +568,9 @@ class _NewPmModalState extends ConsumerState<NewPmModal> {
 
   Widget _closeButton(NymColors c) {
     return DuoRailSwap.close(
-      onTap: () => Navigator.of(context).pop(),
+      onTap: _requestClose,
       child: InkWell(
-      onTap: () => Navigator.of(context).pop(),
+      onTap: _requestClose,
       borderRadius: const BorderRadius.all(Radius.circular(16)),
       child: Container(
         width: 32,
@@ -590,7 +590,11 @@ class _NewPmModalState extends ConsumerState<NewPmModal> {
 
   Widget _cancelBtn(NymColors c) {
     return DialogButton.secondary(
-        label: tr('Cancel'), onTap: () => Navigator.of(context).pop());
+        label: tr('Cancel'), onTap: _requestClose);
+  }
+
+  void _requestClose() {
+    Navigator.of(context).maybePop();
   }
 
   Widget _startBtn(NymColors c) {
