@@ -21,6 +21,16 @@ import 'pausable_animated_image.dart';
 
 bool isAssetImageUrl(String url) => url.startsWith('assets/');
 
+@visibleForTesting
+String inlineImageResponseDiagnostic({
+  required int status,
+  required int length,
+}) => '[img-fetch] status=$status len=$length';
+
+@visibleForTesting
+String inlineImageErrorDiagnostic(Object error) =>
+    '[img-fetch] ERROR type=${error.runtimeType}';
+
 bool isSvgUrl(String url) {
   if (url.isEmpty) return false;
   final lower = url.toLowerCase();
@@ -189,9 +199,10 @@ class InlineNetworkImage extends StatefulWidget {
       final resp = http.Response.bytes(data, response.statusCode);
       if (resp.statusCode != 200 || resp.bodyBytes.isEmpty) {
         assert(() {
-          debugPrint('[img-fetch] status=${resp.statusCode} '
-              'len=${resp.bodyBytes.length} '
-              'ct=${resp.headers['content-type']} url=$url');
+          debugPrint(inlineImageResponseDiagnostic(
+            status: resp.statusCode,
+            length: resp.bodyBytes.length,
+          ));
           return true;
         }());
         return null;
@@ -199,7 +210,7 @@ class InlineNetworkImage extends StatefulWidget {
       bytes = resp.bodyBytes;
     } catch (e) {
       assert(() {
-        debugPrint('[img-fetch] ERROR $e url=$url');
+        debugPrint(inlineImageErrorDiagnostic(e));
         return true;
       }());
       return null;
