@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nym_bar/features/network/tor_page.dart';
 import 'package:nym_bar/features/qwdtt/qwdtt_controller.dart';
@@ -12,6 +15,9 @@ class TorFake extends QwdttController {
   }
 
   final calls = <(String, Map<String, dynamic>?)>[];
+  final settingsResponses = <Future<Map<String, dynamic>> Function()>[];
+  int settingsCalls = 0;
+  Completer<Map<String, dynamic>>? settings;
   @override
   String get route => 'TOR';
   @override
@@ -24,11 +30,16 @@ class TorFake extends QwdttController {
     'stage': 'BOOTSTRAPPING',
   };
   @override
-  Future<Map<String, dynamic>> torSettings() async => {
-    'mode': 'WEBTUNNEL',
-    'bridges': 'webtunnel 192.0.2.1:443 synthetic',
-    'socksPort': 19050,
-  };
+  Future<Map<String, dynamic>> torSettings() {
+    settingsCalls++;
+    if (settingsResponses.isNotEmpty) return settingsResponses.removeAt(0)();
+    return settings?.future ??
+        Future.value({
+          'mode': 'WEBTUNNEL',
+          'bridges': 'webtunnel 192.0.2.1:443 synthetic',
+          'socksPort': 19050,
+        });
+  }
   @override
   Future<void> command(String method, [Map<String, dynamic>? args]) async {
     calls.add((method, args));
@@ -36,6 +47,189 @@ class TorFake extends QwdttController {
 }
 
 void main() {
+  testWidgets('Tor controls stay disabled while settings load', (tester) async {
+    final c = TorFake()..settings = Completer<Map<String, dynamic>>();
+    await tester.pumpWidget(MaterialApp(home: TorPage(controller: c)));
+
+    expect(
+      tester.widget<TextField>(find.byKey(const Key('tor-bridges'))).enabled,
+      isFalse,
+    );
+    expect(
+      tester.widget<TextButton>(find.widgetWithText(TextButton, 'Вставить мосты'))
+          .onPressed,
+      isNull,
+    );
+    await tester.tap(find.text('Дополнительные параметры'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widgetList<TextField>(find.byType(TextField)).last.enabled,
+      isFalse,
+    );
+
+    c.settings!.complete({
+      'mode': 'WEBTUNNEL',
+      'bridges': 'webtunnel 192.0.2.1:443 synthetic',
+      'socksPort': 19050,
+    });
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byKey(const Key('tor-bridges'))).enabled,
+      isTrue,
+    );
+    expect(
+      tester.widgetList<TextField>(find.byType(TextField)).last.enabled,
+      isTrue,
+    );
+    c.dispose();
+  });
+
+  testWidgets('Tor settings retry cannot start overlapping loads', (
+    tester,
+  ) async {
+    final retry = Completer<Map<String, dynamic>>();
+    final overlappingRetry = Completer<Map<String, dynamic>>();
+    final c = TorFake()
+      ..settingsResponses.add(() => Future.error(StateError('read failed')))
+      ..settingsResponses.add(() => retry.future)
+      ..settingsResponses.add(() => overlappingRetry.future);
+    await tester.pumpWidget(MaterialApp(home: TorPage(controller: c)));
+    await tester.pumpAndSettle();
+    expect(c.settingsCalls, 1);
+
+    final retryButton = find.text('Повторить загрузку настроек');
+    await tester.scrollUntilVisible(
+      retryButton,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(retryButton);
+    await tester.pump();
+    expect(c.settingsCalls, 2);
+    expect(
+      tester.widget<TextButton>(find.widgetWithText(TextButton, 'Повторить загрузку настроек'))
+          .onPressed,
+      isNull,
+    );
+    await tester.tap(retryButton);
+    await tester.pump();
+    expect(c.settingsCalls, 2);
+
+    retry.complete({
+      'mode': 'WEBTUNNEL',
+      'bridges': 'webtunnel 192.0.2.1:443 synthetic',
+      'socksPort': 19050,
+    });
+    await tester.pumpAndSettle();
+    const userDraft = 'webtunnel user bridge draft';
+    await tester.enterText(find.byKey(const Key('tor-bridges')), userDraft);
+    overlappingRetry.complete({
+      'mode': 'WEBTUNNEL',
+      'bridges': 'webtunnel stale retry result',
+      'socksPort': 19050,
+    });
+    await tester.pumpAndSettle();
+
+    expect(c.settingsCalls, 2);
+    expect(
+      tester.widget<TextField>(find.byKey(const Key('tor-bridges'))).controller!.text,
+      userDraft,
+    );
+    c.dispose();
+  });
+
+  testWidgets('clipboard paste is discarded after switching Tor mode', (
+    tester,
+  ) async {
+    final c = TorFake();
+    final clipboard = Completer<Map<String, dynamic>?>();
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async =>
+          call.method == 'Clipboard.getData' ? clipboard.future : null,
+    );
+    addTearDown(() => tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null));
+
+    await tester.pumpWidget(MaterialApp(home: TorPage(controller: c)));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Вставить мосты'));
+    await tester.tap(find.text('Вставить мосты'));
+    await tester.pump();
+
+    await tester.tap(find.byKey(const Key('tor-mode')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Snowflake').last);
+    await tester.pumpAndSettle();
+    clipboard.complete({'text': 'webtunnel stale clipboard value'});
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<TextField>(find.byKey(const Key('tor-bridges'))).controller!.text,
+      isEmpty,
+    );
+    expect(find.textContaining('Snowflake использует'), findsOneWidget);
+    c.dispose();
+  });
+
+  testWidgets('clipboard paste is discarded after draft changes and is restored', (
+    tester,
+  ) async {
+    final c = TorFake();
+    final clipboard = Completer<Map<String, dynamic>?>();
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async =>
+          call.method == 'Clipboard.getData' ? clipboard.future : null,
+    );
+    addTearDown(() => tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null));
+
+    await tester.pumpWidget(MaterialApp(home: TorPage(controller: c)));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Вставить мосты'));
+    await tester.tap(find.text('Вставить мосты'));
+    await tester.pump();
+
+    const original = 'webtunnel 192.0.2.1:443 synthetic';
+    await tester.enterText(find.byKey(const Key('tor-bridges')), 'temporary edit');
+    await tester.enterText(find.byKey(const Key('tor-bridges')), original);
+    clipboard.complete({'text': 'webtunnel stale clipboard value'});
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<TextField>(find.byKey(const Key('tor-bridges'))).controller!.text,
+      original,
+    );
+    c.dispose();
+  });
+
+  testWidgets('clipboard result after Tor page disposal is ignored', (
+    tester,
+  ) async {
+    final c = TorFake();
+    final clipboard = Completer<Map<String, dynamic>?>();
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async =>
+          call.method == 'Clipboard.getData' ? clipboard.future : null,
+    );
+    addTearDown(() => tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null));
+
+    await tester.pumpWidget(MaterialApp(home: TorPage(controller: c)));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Вставить мосты'));
+    await tester.tap(find.text('Вставить мосты'));
+    await tester.pump();
+    await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+    clipboard.complete({'text': 'webtunnel stale clipboard value'});
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    c.dispose();
+  });
+
   testWidgets('stopping Tor explicitly selects direct connection', (
     tester,
   ) async {

@@ -15,7 +15,10 @@ class _TorPageState extends State<TorPage> {
   final port = TextEditingController(text: '19050');
   String mode = 'WEBTUNNEL';
   final drafts = <String, String>{};
+  int _modeRevision = 0;
+  int _draftRevision = 0;
   String? localError;
+  bool loading = false;
   bool loaded = false;
   QwdttController get c => widget.controller;
   static const modes = {
@@ -32,6 +35,9 @@ class _TorPageState extends State<TorPage> {
   }
 
   Future<void> load() async {
+    if (loading || loaded) return;
+    loading = true;
+    if (mounted) setState(() {});
     try {
       final settings = await c.torSettings();
       if (!mounted) return;
@@ -43,13 +49,16 @@ class _TorPageState extends State<TorPage> {
             : 'WEBTUNNEL';
         drafts[mode] = bridges.text;
         loaded = true;
+        loading = false;
         localError = null;
       });
     } catch (_) {
       if (mounted) {
         setState(
-          () => localError =
-              'Не удалось прочитать настройки Tor. Повторите загрузку.',
+          () {
+            loading = false;
+            localError = 'Не удалось прочитать настройки Tor. Повторите загрузку.';
+          },
         );
       }
     }
@@ -58,6 +67,7 @@ class _TorPageState extends State<TorPage> {
   void changeMode(String value) {
     drafts[mode] = bridges.text;
     setState(() {
+      _modeRevision++;
       mode = value;
       bridges.text = drafts[value] ?? '';
       localError = null;
@@ -85,7 +95,39 @@ class _TorPageState extends State<TorPage> {
         (RegExp(r'^(?:\[.*\]|[0-9.]+):[0-9]+$').hasMatch(first)
             ? 'PLAIN_BRIDGES'
             : null);
-    if (detected != null && detected != mode) setState(() => mode = detected);
+    if (detected != null && detected != mode) {
+      setState(() {
+        _modeRevision++;
+        mode = detected;
+      });
+    }
+  }
+
+  void _onBridgesChanged(String value) {
+    _draftRevision++;
+    detectMode(value);
+  }
+
+  Future<void> _pasteBridges() async {
+    if (!loaded || c.busy) return;
+    final pasteMode = mode;
+    final modeRevision = _modeRevision;
+    final draftRevision = _draftRevision;
+    final value = await Clipboard.getData('text/plain');
+    // Do not let a slow clipboard read overwrite edits or a mode change made
+    // while the system clipboard was being read.
+    if (!mounted ||
+        !loaded ||
+        c.busy ||
+        mode != pasteMode ||
+        _modeRevision != modeRevision ||
+        _draftRevision != draftRevision ||
+        value?.text == null) {
+      return;
+    }
+    bridges.text = value!.text!;
+    _draftRevision++;
+    detectMode(bridges.text);
   }
 
   Future<void> connect() async {
@@ -219,7 +261,7 @@ class _TorPageState extends State<TorPage> {
                 maxLength: 32768,
                 autocorrect: false,
                 enableSuggestions: false,
-                onChanged: detectMode,
+                onChanged: _onBridgesChanged,
                 decoration: InputDecoration(
                   labelText: mode == 'SNOWFLAKE'
                       ? 'Своя строка Snowflake (необязательно)'
@@ -236,12 +278,9 @@ class _TorPageState extends State<TorPage> {
               Align(
                 alignment: Alignment.centerLeft,
                 child: TextButton.icon(
-                  onPressed: () async {
-                    final value = await Clipboard.getData('text/plain');
-                    if (!mounted || value?.text == null) return;
-                    bridges.text = value!.text!;
-                    detectMode(bridges.text);
-                  },
+                  onPressed: !loaded || c.busy
+                      ? null
+                      : _pasteBridges,
                   icon: const Icon(Icons.content_paste),
                   label: const Text('Вставить мосты'),
                 ),
@@ -260,6 +299,7 @@ class _TorPageState extends State<TorPage> {
               children: [
                 TextField(
                   controller: port,
+                  enabled: loaded && !c.busy,
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(
                     labelText: 'Локальный порт SOCKS5',
@@ -279,7 +319,7 @@ class _TorPageState extends State<TorPage> {
               ),
             if (!loaded && localError != null)
               TextButton(
-                onPressed: load,
+                onPressed: loading ? null : load,
                 child: const Text('Повторить загрузку настроек'),
               ),
             FilledButton.icon(
