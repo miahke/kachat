@@ -71,4 +71,6 @@ Modified 2026-12-02: preserve unsaved input when closing the new-message dialog 
 
 Modified 2026-12-03: protect Tor bridge and SOCKS port settings while settings and clipboard contents are loading.
 
+Modified 2026-12-03: avoid exposing image URLs and credentials in diagnostic fetch logs.
+
 Rust dependency license texts are provided in third_party/rust-licenses/.
