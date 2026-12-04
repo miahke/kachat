@@ -40,6 +40,7 @@ class TorFake extends QwdttController {
           'socksPort': 19050,
         });
   }
+
   @override
   Future<void> command(String method, [Map<String, dynamic>? args]) async {
     calls.add((method, args));
@@ -56,7 +57,8 @@ void main() {
       isFalse,
     );
     expect(
-      tester.widget<TextButton>(find.widgetWithText(TextButton, 'Вставить мосты'))
+      tester
+          .widget<TextButton>(find.widgetWithText(TextButton, 'Вставить мосты'))
           .onPressed,
       isNull,
     );
@@ -107,7 +109,10 @@ void main() {
     await tester.pump();
     expect(c.settingsCalls, 2);
     expect(
-      tester.widget<TextButton>(find.widgetWithText(TextButton, 'Повторить загрузку настроек'))
+      tester
+          .widget<TextButton>(
+            find.widgetWithText(TextButton, 'Повторить загрузку настроек'),
+          )
           .onPressed,
       isNull,
     );
@@ -132,7 +137,10 @@ void main() {
 
     expect(c.settingsCalls, 2);
     expect(
-      tester.widget<TextField>(find.byKey(const Key('tor-bridges'))).controller!.text,
+      tester
+          .widget<TextField>(find.byKey(const Key('tor-bridges')))
+          .controller!
+          .text,
       userDraft,
     );
     c.dispose();
@@ -148,8 +156,12 @@ void main() {
       (call) async =>
           call.method == 'Clipboard.getData' ? clipboard.future : null,
     );
-    addTearDown(() => tester.binding.defaultBinaryMessenger
-        .setMockMethodCallHandler(SystemChannels.platform, null));
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
 
     await tester.pumpWidget(MaterialApp(home: TorPage(controller: c)));
     await tester.pumpAndSettle();
@@ -165,14 +177,253 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      tester.widget<TextField>(find.byKey(const Key('tor-bridges'))).controller!.text,
+      tester
+          .widget<TextField>(find.byKey(const Key('tor-bridges')))
+          .controller!
+          .text,
       isEmpty,
     );
     expect(find.textContaining('Snowflake использует'), findsOneWidget);
     c.dispose();
   });
 
-  testWidgets('clipboard paste is discarded after draft changes and is restored', (
+  testWidgets(
+    'clipboard paste is discarded after draft changes and is restored',
+    (tester) async {
+      final c = TorFake();
+      final clipboard = Completer<Map<String, dynamic>?>();
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async =>
+            call.method == 'Clipboard.getData' ? clipboard.future : null,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+
+      await tester.pumpWidget(MaterialApp(home: TorPage(controller: c)));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Вставить мосты'));
+      await tester.tap(find.text('Вставить мосты'));
+      await tester.pump();
+
+      const original = 'webtunnel 192.0.2.1:443 synthetic';
+      await tester.enterText(
+        find.byKey(const Key('tor-bridges')),
+        'temporary edit',
+      );
+      await tester.enterText(find.byKey(const Key('tor-bridges')), original);
+      clipboard.complete({'text': 'webtunnel stale clipboard value'});
+      await tester.pumpAndSettle();
+
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const Key('tor-bridges')))
+            .controller!
+            .text,
+        original,
+      );
+      c.dispose();
+    },
+  );
+
+  testWidgets(
+    'clipboard failure keeps the bridge draft and shows a local error',
+    (tester) async {
+      final c = TorFake();
+      final clipboard = Completer<Map<String, dynamic>?>();
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async =>
+            call.method == 'Clipboard.getData' ? clipboard.future : null,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+
+      await tester.pumpWidget(MaterialApp(home: TorPage(controller: c)));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Вставить мосты'));
+      const draft = 'webtunnel keep this draft';
+      await tester.enterText(find.byKey(const Key('tor-bridges')), draft);
+      await tester.tap(find.text('Вставить мосты'));
+      await tester.pump();
+
+      clipboard.completeError(
+        PlatformException(
+          code: 'clipboard_unavailable',
+          message: 'Clipboard access denied',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('Не удалось прочитать буфер обмена'),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const Key('tor-bridges')))
+            .controller!
+            .text,
+        draft,
+      );
+      expect(tester.takeException(), isNull);
+      c.dispose();
+    },
+  );
+
+  testWidgets('successful clipboard retry clears its local error', (
+    tester,
+  ) async {
+    final c = TorFake();
+    final firstRead = Completer<Map<String, dynamic>?>();
+    var clipboardReads = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method != 'Clipboard.getData') return null;
+        clipboardReads++;
+        if (clipboardReads == 1) return firstRead.future;
+        return {'text': 'webtunnel recovered bridge'};
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+
+    await tester.pumpWidget(MaterialApp(home: TorPage(controller: c)));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Вставить мосты'));
+    await tester.tap(find.text('Вставить мосты'));
+    await tester.pump();
+    firstRead.completeError(PlatformException(code: 'clipboard_unavailable'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Не удалось прочитать буфер обмена'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('Вставить мосты'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('Не удалось прочитать буфер обмена'),
+      findsNothing,
+    );
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('tor-bridges')))
+          .controller!
+          .text,
+      'webtunnel recovered bridge',
+    );
+    c.dispose();
+  });
+
+  testWidgets('successful paste keeps an unrelated local error', (
+    tester,
+  ) async {
+    final c = TorFake();
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async => call.method == 'Clipboard.getData'
+          ? {'text': 'webtunnel pasted bridge'}
+          : null,
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+
+    await tester.pumpWidget(MaterialApp(home: TorPage(controller: c)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Дополнительные параметры'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'not-a-port');
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('tor-connect')),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.byKey(const Key('tor-connect')));
+    await tester.pumpAndSettle();
+    expect(find.text('Порт должен быть от 1024 до 65535.'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Вставить мосты'));
+    await tester.tap(find.text('Вставить мосты'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Порт должен быть от 1024 до 65535.'), findsOneWidget);
+    expect(
+      find.textContaining('Не удалось прочитать буфер обмена'),
+      findsNothing,
+    );
+    c.dispose();
+  });
+
+  testWidgets('newer clipboard request wins when reads finish out of order', (
+    tester,
+  ) async {
+    final c = TorFake();
+    final firstRead = Completer<Map<String, dynamic>?>();
+    final secondRead = Completer<Map<String, dynamic>?>();
+    var clipboardReads = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method != 'Clipboard.getData') return null;
+        clipboardReads++;
+        return clipboardReads == 1 ? firstRead.future : secondRead.future;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+
+    await tester.pumpWidget(MaterialApp(home: TorPage(controller: c)));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Вставить мосты'));
+    await tester.tap(find.text('Вставить мосты'));
+    await tester.pump();
+    await tester.tap(find.text('Вставить мосты'));
+    await tester.pump();
+
+    secondRead.complete({'text': 'webtunnel newer result'});
+    await tester.pumpAndSettle();
+    firstRead.completeError(PlatformException(code: 'stale_clipboard_failure'));
+    await tester.pumpAndSettle();
+
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('tor-bridges')))
+          .controller!
+          .text,
+      'webtunnel newer result',
+    );
+    expect(
+      find.textContaining('Не удалось прочитать буфер обмена'),
+      findsNothing,
+    );
+    expect(tester.takeException(), isNull);
+    c.dispose();
+  });
+
+  testWidgets('connect validation invalidates a pending clipboard failure', (
     tester,
   ) async {
     final c = TorFake();
@@ -182,25 +433,113 @@ void main() {
       (call) async =>
           call.method == 'Clipboard.getData' ? clipboard.future : null,
     );
-    addTearDown(() => tester.binding.defaultBinaryMessenger
-        .setMockMethodCallHandler(SystemChannels.platform, null));
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+
+    await tester.pumpWidget(MaterialApp(home: TorPage(controller: c)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Дополнительные параметры'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'not-a-port');
+    await tester.ensureVisible(find.text('Вставить мосты'));
+    await tester.tap(find.text('Вставить мосты'));
+    await tester.pump();
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('tor-connect')),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.byKey(const Key('tor-connect')));
+    await tester.pumpAndSettle();
+    expect(find.text('Порт должен быть от 1024 до 65535.'), findsOneWidget);
+
+    clipboard.completeError(PlatformException(code: 'clipboard_unavailable'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Порт должен быть от 1024 до 65535.'), findsOneWidget);
+    expect(
+      find.textContaining('Не удалось прочитать буфер обмена'),
+      findsNothing,
+    );
+    expect(tester.takeException(), isNull);
+    c.dispose();
+  });
+
+  testWidgets('clipboard failure after mode change is ignored', (tester) async {
+    final c = TorFake();
+    final clipboard = Completer<Map<String, dynamic>?>();
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async =>
+          call.method == 'Clipboard.getData' ? clipboard.future : null,
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
 
     await tester.pumpWidget(MaterialApp(home: TorPage(controller: c)));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Вставить мосты'));
     await tester.tap(find.text('Вставить мосты'));
     await tester.pump();
+    await tester.tap(find.byKey(const Key('tor-mode')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Snowflake').last);
+    await tester.pumpAndSettle();
 
-    const original = 'webtunnel 192.0.2.1:443 synthetic';
-    await tester.enterText(find.byKey(const Key('tor-bridges')), 'temporary edit');
-    await tester.enterText(find.byKey(const Key('tor-bridges')), original);
-    clipboard.complete({'text': 'webtunnel stale clipboard value'});
+    clipboard.completeError(PlatformException(code: 'clipboard_unavailable'));
     await tester.pumpAndSettle();
 
     expect(
-      tester.widget<TextField>(find.byKey(const Key('tor-bridges'))).controller!.text,
-      original,
+      find.textContaining('Не удалось прочитать буфер обмена'),
+      findsNothing,
     );
+    expect(find.textContaining('Snowflake использует'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    c.dispose();
+  });
+
+  testWidgets('clipboard failure after Tor becomes busy is ignored', (
+    tester,
+  ) async {
+    final c = TorFake();
+    final clipboard = Completer<Map<String, dynamic>?>();
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async =>
+          call.method == 'Clipboard.getData' ? clipboard.future : null,
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+
+    await tester.pumpWidget(MaterialApp(home: TorPage(controller: c)));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Вставить мосты'));
+    await tester.tap(find.text('Вставить мосты'));
+    await tester.pump();
+    c.busy = true;
+    c.notifyListeners();
+    await tester.pump();
+
+    clipboard.completeError(PlatformException(code: 'clipboard_unavailable'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('Не удалось прочитать буфер обмена'),
+      findsNothing,
+    );
+    expect(tester.takeException(), isNull);
     c.dispose();
   });
 
@@ -214,8 +553,12 @@ void main() {
       (call) async =>
           call.method == 'Clipboard.getData' ? clipboard.future : null,
     );
-    addTearDown(() => tester.binding.defaultBinaryMessenger
-        .setMockMethodCallHandler(SystemChannels.platform, null));
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
 
     await tester.pumpWidget(MaterialApp(home: TorPage(controller: c)));
     await tester.pumpAndSettle();
@@ -223,7 +566,7 @@ void main() {
     await tester.tap(find.text('Вставить мосты'));
     await tester.pump();
     await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
-    clipboard.complete({'text': 'webtunnel stale clipboard value'});
+    clipboard.completeError(PlatformException(code: 'clipboard_unavailable'));
     await tester.pump();
 
     expect(tester.takeException(), isNull);
