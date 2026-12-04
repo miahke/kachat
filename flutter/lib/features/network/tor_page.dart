@@ -11,12 +11,16 @@ class TorPage extends StatefulWidget {
 }
 
 class _TorPageState extends State<TorPage> {
+  static const _clipboardReadError =
+      'Не удалось прочитать буфер обмена. Скопируйте строку моста и попробуйте ещё раз.';
+
   final bridges = TextEditingController();
   final port = TextEditingController(text: '19050');
   String mode = 'WEBTUNNEL';
   final drafts = <String, String>{};
   int _modeRevision = 0;
   int _draftRevision = 0;
+  int _clipboardRequestRevision = 0;
   String? localError;
   bool loading = false;
   bool loaded = false;
@@ -54,12 +58,11 @@ class _TorPageState extends State<TorPage> {
       });
     } catch (_) {
       if (mounted) {
-        setState(
-          () {
-            loading = false;
-            localError = 'Не удалось прочитать настройки Tor. Повторите загрузку.';
-          },
-        );
+        setState(() {
+          loading = false;
+          localError =
+              'Не удалось прочитать настройки Tor. Повторите загрузку.';
+        });
       }
     }
   }
@@ -110,20 +113,38 @@ class _TorPageState extends State<TorPage> {
 
   Future<void> _pasteBridges() async {
     if (!loaded || c.busy) return;
+    final requestRevision = ++_clipboardRequestRevision;
     final pasteMode = mode;
     final modeRevision = _modeRevision;
     final draftRevision = _draftRevision;
-    final value = await Clipboard.getData('text/plain');
+    bool isCurrent() =>
+        mounted &&
+        loaded &&
+        !c.busy &&
+        mode == pasteMode &&
+        _modeRevision == modeRevision &&
+        _draftRevision == draftRevision &&
+        _clipboardRequestRevision == requestRevision;
+
+    ClipboardData? value;
+    try {
+      value = await Clipboard.getData('text/plain');
+    } catch (_) {
+      // Clipboard access can be denied by the platform. Keep the current
+      // bridge draft intact and only report the error if this request still
+      // belongs to the visible, unchanged editor.
+      if (isCurrent()) {
+        setState(() => localError = _clipboardReadError);
+      }
+      return;
+    }
     // Do not let a slow clipboard read overwrite edits or a mode change made
     // while the system clipboard was being read.
-    if (!mounted ||
-        !loaded ||
-        c.busy ||
-        mode != pasteMode ||
-        _modeRevision != modeRevision ||
-        _draftRevision != draftRevision ||
-        value?.text == null) {
+    if (!isCurrent() || value?.text == null) {
       return;
+    }
+    if (localError == _clipboardReadError) {
+      setState(() => localError = null);
     }
     bridges.text = value!.text!;
     _draftRevision++;
@@ -131,6 +152,9 @@ class _TorPageState extends State<TorPage> {
   }
 
   Future<void> connect() async {
+    // A pending clipboard read must not overwrite validation or connection
+    // feedback after the user starts connecting.
+    _clipboardRequestRevision++;
     final number = int.tryParse(port.text.trim());
     if (number == null || number < 1024 || number > 65535) {
       setState(() => localError = 'Порт должен быть от 1024 до 65535.');
@@ -278,9 +302,7 @@ class _TorPageState extends State<TorPage> {
               Align(
                 alignment: Alignment.centerLeft,
                 child: TextButton.icon(
-                  onPressed: !loaded || c.busy
-                      ? null
-                      : _pasteBridges,
+                  onPressed: !loaded || c.busy ? null : _pasteBridges,
                   icon: const Icon(Icons.content_paste),
                   label: const Text('Вставить мосты'),
                 ),

@@ -73,4 +73,6 @@ Modified 2026-12-03: protect Tor bridge and SOCKS port settings while settings a
 
 Modified 2026-12-03: avoid exposing image URLs and credentials in diagnostic fetch logs.
 
+Modified 2026-12-04: handle unavailable clipboard access while preserving Tor bridge drafts.
+
 Rust dependency license texts are provided in third_party/rust-licenses/.
