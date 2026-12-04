@@ -5,6 +5,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -60,7 +61,7 @@ class AboutScreen extends ConsumerStatefulWidget {
 class _AboutScreenState extends ConsumerState<AboutScreen> {
   final _messageController = TextEditingController();
   String _topic = 'General feedback';
-  final List<TapGestureRecognizer> _recognizers = [];
+  final Map<String, TapGestureRecognizer> _recognizers = {};
 
   /// Contact status line; [_statusOk] picks success vs error color.
   String? _status;
@@ -68,6 +69,8 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
   bool _sending = false;
 
   String _version = kAboutVersion;
+  String? _installedBuild;
+  String? _copyFeedback;
 
   @override
   void initState() {
@@ -85,14 +88,33 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
   Future<void> _loadInstalledVersion() async {
     try {
       final info = await PackageInfo.fromPlatform();
-      if (mounted) setState(() => _version = 'v${info.version}');
+      if (!mounted || info.version.isEmpty) return;
+      setState(() {
+        _version = 'v${info.version}';
+        _installedBuild = info.buildNumber.isEmpty
+            ? 'kachat $_version'
+            : 'kachat $_version+${info.buildNumber}';
+      });
     } catch (_) {}
+  }
+
+  Future<void> _copyVersion() async {
+    final version = _installedBuild;
+    if (version == null) return;
+    try {
+      await Clipboard.setData(ClipboardData(text: version));
+      if (mounted) setState(() => _copyFeedback = 'Version copied');
+    } on PlatformException {
+      if (mounted) setState(() => _copyFeedback = 'Could not copy version');
+    } on MissingPluginException {
+      if (mounted) setState(() => _copyFeedback = 'Could not copy version');
+    }
   }
 
   @override
   void dispose() {
     _messageController.dispose();
-    for (final r in _recognizers) {
+    for (final r in _recognizers.values) {
       r.dispose();
     }
     super.dispose();
@@ -119,6 +141,16 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
                   children: [
                     _description(c),
                     _links(c),
+                    if (_installedBuild != null)
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: TextButton.icon(
+                          key: const ValueKey('about-copy-version'),
+                          onPressed: _copyVersion,
+                          icon: const Icon(Icons.copy, size: 16),
+                          label: Text(tr(_copyFeedback ?? 'Copy app version')),
+                        ),
+                      ),
                     _shareAppRow(c),
                     _license(c),
                     const SizedBox(height: 20),
@@ -309,6 +341,7 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
       children: [
         _link(c, tr('Docs'), kDocsUrl),
         _link(c, 'GitHub', kGithubUrl),
+        _creditLink(c, tr('Report a kachat bug'), '$kGithubUrl/issues'),
         _link(c, tr('Terms of Service'), kTermsUrl),
         _link(c, tr('Privacy Policy'), kPrivacyUrl),
         _link(c, 'DMCA', kDmcaUrl),
@@ -402,8 +435,10 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
   }
 
   TextSpan _linkSpan(NymColors c, String text, String url) {
-    final recognizer = TapGestureRecognizer()..onTap = () => _openLink(url);
-    _recognizers.add(recognizer);
+    final recognizer = _recognizers.putIfAbsent(
+      url,
+      () => TapGestureRecognizer()..onTap = () => _openLink(url),
+    );
     return TextSpan(
       text: text,
       style: TextStyle(color: c.secondary),

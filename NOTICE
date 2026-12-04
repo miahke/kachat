@@ -75,4 +75,6 @@ Modified 2026-12-03: avoid exposing image URLs and credentials in diagnostic fet
 
 Modified 2026-12-04: handle unavailable clipboard access while preserving Tor bridge drafts.
 
+Modified 2026-12-04: reduce repeated chat rendering and reaction-cache serialization, add reduced chat motion and version copy, and harden Android call notification actions and release logging.
+
 Rust dependency license texts are provided in third_party/rust-licenses/.

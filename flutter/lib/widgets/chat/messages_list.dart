@@ -856,6 +856,8 @@ class _MessagesListState extends ConsumerState<MessagesList> {
                         itemScrollController: _itemScrollController,
                         scrollOffsetController: _offsetController,
                         itemPositionsListener: _positionsListener,
+                        // Actual rows already supply a keyed repaint boundary.
+                        addRepaintBoundaries: false,
                         reverse: true,
                         physics: KeepReadingPhysics(follow: _follow),
                         initialScrollIndex: restore?.index ?? built.offset,

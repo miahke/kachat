@@ -13,8 +13,10 @@ class ZapBadge extends ConsumerWidget {
   final Message message;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final receipt = ref.watch(zapsProvider)[message.id];
-    if (receipt == null || receipt.totalSats <= 0) {
+    final hasReceipt = ref.watch(zapsProvider.select(
+      (zaps) => (zaps[message.id]?.totalSats ?? 0) > 0,
+    ));
+    if (!hasReceipt) {
       return const SizedBox.shrink();
     }
     return ConstrainedBox(

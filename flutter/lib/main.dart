@@ -1,5 +1,6 @@
 import 'features/i18n/ui_controls_localization.dart';
 import 'features/qwdtt/qwdtt_controller.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -116,15 +117,21 @@ void _installErrorReporting() {
   WidgetsFlutterBinding.ensureInitialized();
 
   FlutterError.onError = (details) {
-    FlutterError.presentError(details);
-    debugPrint('[FlutterError] ${details.exceptionAsString()}');
-    if (details.stack != null) debugPrint(details.stack.toString());
+    if (kDebugMode) {
+      FlutterError.presentError(details);
+    } else {
+      debugPrint('[FlutterError] ${details.exception.runtimeType}');
+    }
   };
 }
 
 void _reportZoneError(Object error, StackTrace stack) {
-  debugPrint('[Zone] Unhandled async error: $error');
-  debugPrint(stack.toString());
+  // Exception messages can carry platform payloads, private URLs or paths.
+  debugPrint('[Zone] Unhandled async error: ${error.runtimeType}');
+  if (kDebugMode) {
+    debugPrint(error.toString());
+    debugPrint(stack.toString());
+  }
 }
 
 /// Runs identity-vault unlock before `nostrControllerProvider.init()` reads any secret.

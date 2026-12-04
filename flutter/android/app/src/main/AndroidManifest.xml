@@ -155,6 +155,13 @@
                 <data android:mimeType="video/*"/>
             </intent-filter>
         </activity>
+        <!-- Only immutable app-issued notification intents can launch call actions. -->
+        <activity
+            android:name=".NymCallLaunchActivity"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay"/>
         <!-- "Stay Connected in Background" keep-alive. Not exported: only the
              app itself starts or stops it. -->
         <service

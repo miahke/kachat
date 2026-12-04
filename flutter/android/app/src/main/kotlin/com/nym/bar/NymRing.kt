@@ -97,7 +97,7 @@ object NymRing {
     }
 
     private fun activityIntent(context: Context, action: String, callId: String, code: Int): PendingIntent {
-        val intent = Intent(context, MainActivity::class.java).apply {
+        val intent = Intent(context, NymCallLaunchActivity::class.java).apply {
             this.action = action
             putExtra(EXTRA_CALL_ID, callId)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP

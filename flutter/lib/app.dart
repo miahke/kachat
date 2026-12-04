@@ -411,6 +411,8 @@ class _NymchatAppState extends ConsumerState<NymchatApp>
   Widget build(BuildContext context) {
     final colors = ref.watch(nymColorsProvider);
     final bootEpoch = ref.watch(bootEpochProvider);
+    final reduceChatMotion =
+        ref.watch(settingsProvider.select((s) => s.reduceChatMotion));
     // Keep the mesh alive app-wide so it follows the setting from launch; no-op on unsupported platforms.
     ref.watch(meshControllerProvider);
     // Rebuild the whole tree when translations land so every `tr()` re-reads the cache.
@@ -452,7 +454,7 @@ class _NymchatAppState extends ConsumerState<NymchatApp>
       // Tint system bars per color mode and flip icon brightness so they stay legible.
       builder: (context, child) {
         final isLight = colors.isLight;
-        return AnnotatedRegion<SystemUiOverlayStyle>(
+        final content = AnnotatedRegion<SystemUiOverlayStyle>(
           value: SystemUiOverlayStyle(
             statusBarColor: Colors.transparent,
             statusBarBrightness: isLight ? Brightness.light : Brightness.dark,
@@ -480,6 +482,13 @@ class _NymchatAppState extends ConsumerState<NymchatApp>
               ),
             ),
           ),
+        );
+        final media = MediaQuery.of(context);
+        return MediaQuery(
+          data: media.copyWith(
+            disableAnimations: media.disableAnimations || reduceChatMotion,
+          ),
+          child: content,
         );
       },
       // Keyed on the boot generation so sign-out remounts a pristine gate.

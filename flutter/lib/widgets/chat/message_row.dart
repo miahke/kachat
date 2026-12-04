@@ -824,8 +824,9 @@ class _MessageRowState extends ConsumerState<MessageRow>
   }
 
   bool get _hasZaps {
-    final z = ref.watch(zapsProvider)[message.id];
-    return z != null && z.totalSats > 0;
+    return ref.watch(zapsProvider.select(
+      (zaps) => (zaps[message.id]?.totalSats ?? 0) > 0,
+    ));
   }
 
   /// Only above the mobile breakpoint and for messages with a usable reaction id.
@@ -1159,7 +1160,9 @@ class _MessageRowState extends ConsumerState<MessageRow>
       );
     }
     // Pulse the highlight when a quote tap scrolls to this message.
-    _syncFlash(ref.watch(flashedMessageProvider) == message.id);
+    _syncFlash(ref.watch(flashedMessageProvider.select(
+      (id) => id == message.id,
+    )));
     return _RowFlash(opacity: _flashOpacity, child: row);
   }
 
@@ -4915,17 +4918,29 @@ class RenderStickyAvatarTrack extends RenderProxyBox {
 
 /// A short, monotonic entrance for a live consecutive bubble.
 @visibleForTesting
-class MessageBubbleEntrance extends StatefulWidget {
+class MessageBubbleEntrance extends StatelessWidget {
   const MessageBubbleEntrance({super.key, required this.self, required this.child});
 
   final bool self;
   final Widget child;
 
   @override
-  State<MessageBubbleEntrance> createState() => _BubbleSnapInState();
+  Widget build(BuildContext context) => MediaQuery.disableAnimationsOf(context)
+      ? child
+      : _BubbleSnapIn(self: self, child: child);
 }
 
-class _BubbleSnapInState extends State<MessageBubbleEntrance>
+class _BubbleSnapIn extends StatefulWidget {
+  const _BubbleSnapIn({required this.self, required this.child});
+
+  final bool self;
+  final Widget child;
+
+  @override
+  State<_BubbleSnapIn> createState() => _BubbleSnapInState();
+}
+
+class _BubbleSnapInState extends State<_BubbleSnapIn>
     with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(
     vsync: this,

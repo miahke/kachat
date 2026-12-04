@@ -52,6 +52,7 @@ class StorageKeys {
   static const dateFormat = 'nym_date_format';
   static const sortProximity = 'nym_sort_proximity';
   static const textSize = 'nym_text_size';
+  static const reduceChatMotion = 'nym_reduce_chat_motion';
   static const transparencyEnabled = 'nym_transparency_enabled';
   static const chatLayout = 'nym_chat_layout';
   static const chatViewMode = 'nym_chat_view_mode';

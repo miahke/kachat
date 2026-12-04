@@ -98,6 +98,13 @@ class SettingsController extends StateNotifier<Settings> {
     _changed(const ['colorMode']);
   }
 
+  /// Local preference; never publishes a cross-device preference update.
+  void setReduceChatMotion(bool enabled) {
+    if (state.reduceChatMotion == enabled) return;
+    _kv.setBool(StorageKeys.reduceChatMotion, enabled);
+    state = state.copyWith(reduceChatMotion: enabled);
+  }
+
   void setTransparencyEnabled(bool enabled) {
     _kv.setBool(StorageKeys.transparencyEnabled, enabled);
     state = state.copyWith(transparencyEnabled: enabled);

@@ -58,6 +58,7 @@ class Settings {
     this.meshEnabled = true,
     this.textSize = 15,
     this.transparencyEnabled = false,
+    this.reduceChatMotion = false,
     this.groupChatPMOnlyMode = false,
     this.translateLanguage = '',
     this.uiLanguage = '',
@@ -114,6 +115,7 @@ class Settings {
   final bool meshEnabled;
   final int textSize;
   final bool transparencyEnabled;
+  final bool reduceChatMotion;
   final bool groupChatPMOnlyMode;
   final String translateLanguage;
 
@@ -192,6 +194,7 @@ class Settings {
     bool? meshEnabled,
     int? textSize,
     bool? transparencyEnabled,
+    bool? reduceChatMotion,
     bool? groupChatPMOnlyMode,
     String? translateLanguage,
     String? uiLanguage,
@@ -245,6 +248,7 @@ class Settings {
       meshEnabled: meshEnabled ?? this.meshEnabled,
       textSize: textSize ?? this.textSize,
       transparencyEnabled: transparencyEnabled ?? this.transparencyEnabled,
+      reduceChatMotion: reduceChatMotion ?? this.reduceChatMotion,
       groupChatPMOnlyMode: groupChatPMOnlyMode ?? this.groupChatPMOnlyMode,
       translateLanguage: translateLanguage ?? this.translateLanguage,
       uiLanguage: uiLanguage ?? this.uiLanguage,
@@ -349,6 +353,8 @@ class Settings {
       // On by default; the radio only starts once Bluetooth permission is granted.
       meshEnabled: kv.getBool(StorageKeys.meshEnabled, defaultValue: true),
       textSize: kv.getInt(StorageKeys.textSize, defaultValue: 15),
+      reduceChatMotion:
+          kv.getBool(StorageKeys.reduceChatMotion, defaultValue: false),
       transparencyEnabled:
           kv.getBool(StorageKeys.transparencyEnabled, defaultValue: false),
       groupChatPMOnlyMode:

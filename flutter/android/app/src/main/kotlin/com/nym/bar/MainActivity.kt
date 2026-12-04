@@ -37,6 +37,8 @@ import javax.crypto.spec.GCMParameterSpec
 class MainActivity : FlutterFragmentActivity() {
     private var qwdttChannel: com.panchat.qwdtt.QwdttChannel? = null
     private var shareChannel: MethodChannel? = null
+    private var shareListenerReady = false
+    @Volatile private var shareDisposed = false
     private var callChannel: MethodChannel? = null
     private var networkWatch: NetworkWatch? = null
     private var pendingAnswer: String? = null
@@ -55,18 +57,18 @@ class MainActivity : FlutterFragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         intent?.let { first ->
             if (isShare(first)) {
-                if (savedInstanceState == null) readShare(first)?.let { pendingShares.add(it) }
+                if (savedInstanceState == null) enqueueShare(first)
                 setIntent(Intent(Intent.ACTION_MAIN))
             }
         }
-        val action = intent?.action
-        if ((action == NymRing.ACTION_ANSWER || action == NymRing.ACTION_OPEN) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+        val ringLaunch = NymCallLaunchActivity.consume(intent)
+        if (ringLaunch != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
         }
         super.onCreate(savedInstanceState)
         NfcShare.onCreate(this)
-        handleCallIntent(intent)
+        if (ringLaunch != null) handleCallLaunch(ringLaunch)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -84,6 +86,8 @@ class MainActivity : FlutterFragmentActivity() {
         share.setMethodCallHandler { call, result ->
             when (call.method) {
                 "initial" -> {
+                    // Dart installs its incoming handler before requesting the initial backlog.
+                    shareListenerReady = true
                     val held = ArrayList(pendingShares)
                     pendingShares.clear()
                     result.success(held)
@@ -320,28 +324,25 @@ class MainActivity : FlutterFragmentActivity() {
         super.onPause()
     }
 
-    private fun handleCallIntent(intent: Intent?): Boolean {
-        val action = intent?.action ?: return false
-        if (action != NymRing.ACTION_ANSWER && action != NymRing.ACTION_OPEN) return false
+    private fun handleCallLaunch(launch: CallLaunch) {
         NymRing.cancel(applicationContext)
-        val callId = intent.getStringExtra(NymRing.EXTRA_CALL_ID) ?: ""
-        if (action == NymRing.ACTION_ANSWER && callId.isNotEmpty()) {
+        if (launch.answer && launch.callId.isNotEmpty()) {
             val channel = callChannel
             if (channel != null) {
-                channel.invokeMethod("answer", mapOf("callId" to callId))
+                channel.invokeMethod("answer", mapOf("callId" to launch.callId))
             } else {
-                pendingAnswer = callId
+                pendingAnswer = launch.callId
             }
         }
-        return true
     }
 
     override fun onNewIntent(intent: Intent) {
-        if (handleCallIntent(intent)) return
+        NymCallLaunchActivity.consume(intent)?.let {
+            handleCallLaunch(it)
+            return
+        }
         if (isShare(intent)) {
-            val payload = readShare(intent) ?: return
-            val channel = shareChannel
-            if (channel == null) pendingShares.add(payload) else channel.invokeMethod("incoming", payload)
+            enqueueShare(intent)
             return
         }
         super.onNewIntent(intent)
@@ -365,6 +366,24 @@ class MainActivity : FlutterFragmentActivity() {
 
     private fun isShare(intent: Intent): Boolean =
         intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE
+
+    private fun enqueueShare(intent: Intent) {
+        // Keep this activity's existing URI grant; do not extend it or forward the URI.
+        shareReader.enqueue(
+            read = { if (shareDisposed) null else readShare(intent) },
+            post = { completed -> runOnUiThread { completed() } },
+            deliver = { payload ->
+                if (!shareDisposed && payload != null) {
+                    val channel = shareChannel
+                    if (shareListenerReady && channel != null) {
+                        channel.invokeMethod("incoming", payload)
+                    } else if (pendingShares.size < MAX_PENDING_SHARES) {
+                        pendingShares.add(payload)
+                    }
+                }
+            },
+        )
+    }
 
     private fun readShare(intent: Intent): Map<String, Any?>? {
         val text = try {
@@ -717,6 +736,10 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onDestroy() {
+        shareDisposed = true
+        pendingShares.clear()
+        shareChannel?.setMethodCallHandler(null)
+        shareChannel = null
         qwdttChannel?.close()
         qwdttChannel = null
         NymCallService.onHangup = null
@@ -738,6 +761,9 @@ class MainActivity : FlutterFragmentActivity() {
 
     companion object {
         private const val SHARE_CHANNEL = "app.nymchat/share"
+        private const val MAX_PENDING_SHARES = 2
+        // Process-wide: recreating the activity cannot start another worker behind a stalled provider.
+        private val shareReader = BoundedShareReader()
         private const val MAX_SHARED_FILES = 10
         private const val MAX_SHARED_BYTES = 16 * 1024 * 1024
         private const val MAX_SHARED_TOTAL_BYTES = 64L * 1024 * 1024

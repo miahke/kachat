@@ -1,4 +1,10 @@
 {
+  "Copy app version": "Скопировать версию приложения",
+  "Version copied": "Версия скопирована",
+  "Could not copy version": "Не удалось скопировать версию",
+  "Report a kachat bug": "Сообщить об ошибке kachat",
+  "Reduce chat motion": "Меньше анимаций в чатах",
+  "Skip the entrance animation for new messages.": "Показывать новые сообщения без анимации появления.",
   "Archive chat": "В архив",
   "Unarchive chat": "Вернуть из архива",
   "Archived chats": "Архив чатов",

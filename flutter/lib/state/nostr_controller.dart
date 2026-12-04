@@ -13091,14 +13091,30 @@ class NostrController {
   /// Profiles as of their last persist (by identity), so a flush writes only changed ones.
   final Map<String, UserProfile> _lastPersistedProfile = {};
 
-  /// Encoded reaction rows as of their last persist, so unchanged ones are skipped.
-  final Map<String, String> _lastPersistedReactionJson = {};
+  // Every database gets an independent set of committed revisions.
+  final _persistedReactionRevisions = Expando<Map<String, int>>();
+  Future<void>? _cacheFlush;
 
   Future<void> _flush() async {
-    // A flush scheduled before the panic must not re-persist into the shredded cache.
-    if (PanicWipe.inProgress) return;
     final cache = _cache;
     if (cache == null) return;
+    // Do not let a slow earlier encode overwrite a newer reaction snapshot.
+    while (_cacheFlush != null) {
+      final pending = _cacheFlush!;
+      await pending;
+    }
+    if (!identical(_cache, cache) || PanicWipe.inProgress) return;
+    final flush = _flushCache(cache);
+    _cacheFlush = flush;
+    try {
+      await flush;
+    } finally {
+      if (identical(_cacheFlush, flush)) _cacheFlush = null;
+    }
+  }
+
+  Future<void> _flushCache(CacheStore cache) async {
+    final persisted = _persistedReactionRevisions[cache] ??= {};
     final state = _ref.read(appStateProvider);
     final cachePms = _ref.read(settingsProvider).cachePMs;
     final channelKeys = _dirtyChannelKeys.toList();
@@ -13108,8 +13124,8 @@ class NostrController {
     _dirtyPmKeys.clear();
     _pendingCursorRecs.clear();
     try {
-      final reactionEntries =
-          _ref.read(appStateProvider.notifier).reactionEntriesSnapshot();
+      final reactions =
+          _ref.read(appStateProvider.notifier).reactionEntriesSince(persisted);
 
       // Assemble here, encode in a worker isolate, then write, keeping serialization off the main thread.
       final channelPayload = <String, List<Message>>{};
@@ -13152,17 +13168,12 @@ class NostrController {
             channels: channelPayload,
             pms: pmPayload,
             profiles: profilePayload,
-            reactions: reactionEntries,
+            reactions: reactions.entries,
           ));
 
-      final changedReactions = <String, String>{};
-      encoded.reactions.forEach((id, json) {
-        if (_lastPersistedReactionJson[id] != json) {
-          changedReactions[id] = json;
-        }
-      });
-
-      // One transaction per flush; dirty sets are cleared only after it succeeds.
+      // Never write a snapshot that finished encoding after a panic wipe
+      // or after this controller replaced its database.
+      if (PanicWipe.inProgress || !identical(_cache, cache)) return;
       await cache.runInTransaction((txn) async {
         for (final e in encoded.channels.entries) {
           await cache.saveChannelMessagesJson(e.key, e.value, txn);
@@ -13175,7 +13186,7 @@ class NostrController {
           await cache.saveProfileJson(
               e.key, e.value, encoded.profileKind0Ts[e.key] ?? 0, txn);
         }
-        for (final e in changedReactions.entries) {
+        for (final e in encoded.reactions.entries) {
           await cache.saveReactionsJson(e.key, e.value, txn);
         }
         for (final e in cursorRecs.entries) {
@@ -13184,7 +13195,7 @@ class NostrController {
         }
       });
       profilePayload.forEach((pk, p) => _lastPersistedProfile[pk] = p);
-      changedReactions.forEach((id, j) => _lastPersistedReactionJson[id] = j);
+      persisted.addAll(reactions.revisions);
       final evictedPm = await cache.enforceLruLimits();
       if (evictedPm > 0) _storageSync?.notePmEvicted(evictedPm);
     } catch (e) {

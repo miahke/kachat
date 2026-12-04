@@ -1234,6 +1234,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ),
       ),
       _toggleSpec(
+        key: 'reduceChatMotion',
+        label: tr('Reduce chat motion'),
+        hint: tr('Skip the entrance animation for new messages.'),
+        value: s.reduceChatMotion,
+        onChanged: ctrl.setReduceChatMotion,
+      ),
+      _toggleSpec(
         key: 'colorfulMessages',
         label: tr('Colorful Messages'),
         hint: tr(kColorfulHint),

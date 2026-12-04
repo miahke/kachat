@@ -1608,6 +1608,7 @@ class AppStateNotifier extends StateNotifier<AppState> {
     _leftGroups.clear();
     _leftGroupTimes.clear();
     _reactors.clear();
+    _reactionCacheRevisions.clear();
     _reactionLastAction.clear();
     _channelMessageReaders.clear();
     _pendingPmReceipts.clear();
@@ -1644,6 +1645,7 @@ class AppStateNotifier extends StateNotifier<AppState> {
     _leftGroups.clear();
     _leftGroupTimes.clear();
     _reactors.clear();
+    _reactionCacheRevisions.clear();
     _reactionLastAction.clear();
     _channelMessageReaders.clear();
     _pendingPmReceipts.clear();
@@ -1778,6 +1780,18 @@ class AppStateNotifier extends StateNotifier<AppState> {
 
   /// messageId → emoji → reactor pubkey → nym; [AppState.reactions] is derived from this.
   final Map<String, Map<String, Map<String, String>>> _reactors = {};
+  final Map<String, int> _reactionCacheRevisions = {};
+  // Keep monotonic across identity resets; an old flush can still be finishing.
+  int _nextReactionCacheRevision = 0;
+
+  void _noteReactionCacheChange(String id) {
+    if (id.startsWith('_optim_')) return;
+    if (_reactors[id]?.isNotEmpty ?? false) {
+      _reactionCacheRevisions[id] = ++_nextReactionCacheRevision;
+    } else {
+      _reactionCacheRevisions.remove(id);
+    }
+  }
 
   /// `messageId:emoji:pubkey` → last action ts (sec); latest action wins on out-of-order delivery.
   final Map<String, int> _reactionLastAction = {};
@@ -2583,17 +2597,23 @@ class AppStateNotifier extends StateNotifier<AppState> {
     required bool removed,
     String? reactorNym,
   }) {
-    final byEmoji = _reactors.putIfAbsent(messageId, () => {});
     if (removed) {
-      final reactors = byEmoji[emoji];
-      if (reactors != null) {
-        reactors.remove(reactor);
+      final byEmoji = _reactors[messageId];
+      final reactors = byEmoji?[emoji];
+      if (byEmoji != null && reactors != null &&
+          reactors.remove(reactor) != null) {
         if (reactors.isEmpty) byEmoji.remove(emoji);
         if (byEmoji.isEmpty) _reactors.remove(messageId);
+        _noteReactionCacheChange(messageId);
       }
     } else {
-      byEmoji.putIfAbsent(emoji, () => {})[reactor] =
-          reactorNym ?? _nymForPubkey(reactor);
+      final byEmoji = _reactors.putIfAbsent(messageId, () => {});
+      final reactors = byEmoji.putIfAbsent(emoji, () => {});
+      final nym = reactorNym ?? _nymForPubkey(reactor);
+      if (reactors[reactor] != nym) {
+        reactors[reactor] = nym;
+        _noteReactionCacheChange(messageId);
+      }
     }
     _recomputeReactionTally(messageId);
     _scheduleEmit();
@@ -2617,6 +2637,8 @@ class AppStateNotifier extends StateNotifier<AppState> {
         _reactionLastAction['$newId:${k.substring(oldId.length + 1)}'] = ts;
       }
     }
+    _noteReactionCacheChange(oldId);
+    _noteReactionCacheChange(newId);
     _recomputeReactionTally(oldId);
     _recomputeReactionTally(newId);
   }
@@ -5413,27 +5435,33 @@ class AppStateNotifier extends StateNotifier<AppState> {
           }
         }
       }
+      _noteReactionCacheChange(messageId);
       _recomputeReactionTally(messageId);
     });
     _scheduleEmit();
   }
 
-  /// Snapshot of reactions in the CacheStore `entries` shape.
-  Map<String, List<dynamic>> reactionEntriesSnapshot() {
-    final out = <String, List<dynamic>>{};
-    _reactors.forEach((messageId, byEmoji) {
-      // Never persist placeholder-keyed reactions.
-      if (messageId.startsWith('_optim_')) return;
-      final entries = <dynamic>[];
-      byEmoji.forEach((emoji, reactors) {
-        entries.add([
-          emoji,
-          reactors.entries.map((e) => [e.key, e.value]).toList(),
-        ]);
-      });
-      if (entries.isNotEmpty) out[messageId] = entries;
+  /// Build CacheStore rows only for revisions not committed to this database.
+  ({Map<String, List<dynamic>> entries, Map<String, int> revisions})
+      reactionEntriesSince(Map<String, int> persisted) {
+    final entries = <String, List<dynamic>>{};
+    final revisions = <String, int>{};
+    _reactionCacheRevisions.forEach((id, revision) {
+      if (persisted[id] == revision) return;
+      final byEmoji = _reactors[id]!;
+      entries[id] = [
+        for (final emoji in byEmoji.entries)
+          [
+            emoji.key,
+            [
+              for (final reactor in emoji.value.entries)
+                [reactor.key, reactor.value],
+            ],
+          ],
+      ];
+      revisions[id] = revision;
     });
-    return out;
+    return (entries: entries, revisions: revisions);
   }
 
   /// Records channel activity so the sort floats it up.

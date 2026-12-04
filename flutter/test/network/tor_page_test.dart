@@ -50,7 +50,11 @@ class TorFake extends QwdttController {
 void main() {
   testWidgets('Tor controls stay disabled while settings load', (tester) async {
     final c = TorFake()..settings = Completer<Map<String, dynamic>>();
-    await tester.pumpWidget(MaterialApp(home: TorPage(controller: c)));
+    await tester.pumpWidget(MaterialApp(
+      // Tests exercise input state, not the host engine's GPU shader bundle.
+      theme: ThemeData(splashFactory: InkRipple.splashFactory),
+      home: TorPage(controller: c),
+    ));
 
     expect(
       tester.widget<TextField>(find.byKey(const Key('tor-bridges'))).enabled,
