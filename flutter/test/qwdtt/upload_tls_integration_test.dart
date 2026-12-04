@@ -50,7 +50,9 @@ void main() {
     final serverUrl = 'https://media.example:${server.port}';
     final result = await api.uploadBlob(Uint8List.fromList([1,2,3]), serverUrl, 'Nostr test', contentType: 'image/png', mediaSession: session);
     expect(result['url'], 'https://example.org/file');
-    final uploader = BlossomUploader(hostTimeout: const Duration(milliseconds: 100));
+    // CI may spend over 100 ms scheduling a local TLS handshake. Keep the
+    // timeout assertion, but let the hanging request actually reach the fixture.
+    final uploader = BlossomUploader(hostTimeout: const Duration(seconds: 2));
     final failed = await uploader.upload([serverUrl], 'image/png', (server, type) async {
       final result = await api.uploadBlob(Uint8List.fromList([1,2,3]), server, 'Nostr test', contentType: type, mediaSession: session);
       return result['url'] as String?;
