@@ -14,6 +14,7 @@ import 'live_sub_retry.dart';
 import 'relay_connection.dart';
 import 'relay_message.dart';
 import 'relay_stats.dart';
+import 'relay_diagnostics.dart';
 
 /// Bounded seen-id set that surfaces cross-relay duplicates once; evicts oldest first.
 class EventDeduper {
@@ -881,7 +882,8 @@ class RelayPool implements PoolTransport {
     if (RelayConfig.defaultRelays.contains(relayUrl)) return;
     if (_added.contains(relayUrl)) return;
     if (!_bannedRelays.add(relayUrl)) return;
-    debugPrint('[RelayPool] dropping $relayUrl for the session: $reason');
+    debugPrint('[RelayPool] dropping relay for the session: '
+        '${safeRelayRejectionDiagnostic()}');
     unawaited(removeRelay(relayUrl));
   }
 }

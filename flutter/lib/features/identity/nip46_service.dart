@@ -13,6 +13,7 @@ import '../../models/nostr_event.dart';
 import '../../services/api/api_config.dart';
 import '../../services/relay/relay_connection.dart'
     show WebSocketChannelFactory, defaultRelayChannelFactory;
+import '../../services/relay/relay_diagnostics.dart';
 import '../../services/relay/relay_message.dart';
 import '../../services/relay/relay_pool.dart';
 import '../../services/relay/relay_pool_proxy.dart';
@@ -70,7 +71,7 @@ class _ChannelNip46Socket implements Nip46Socket {
     try {
       ch = _channelFactory(Uri.parse(url));
     } catch (e) {
-      debugPrint('[NIP46] Failed to open socket for $url: $e');
+      debugPrint('[NIP46] Failed to open socket (${safeRelayErrorDiagnostic()})');
       if (proxied) {
         _connect(proxied: false);
       } else {
@@ -167,7 +168,7 @@ Nip46SocketFactory nip46SocketFactory(
     try {
       return _ChannelNip46Socket(relayUrl, channelFactory, proxied: proxied);
     } catch (e) {
-      debugPrint('[NIP46] Failed to open socket for $relayUrl: $e');
+      debugPrint('[NIP46] Failed to create socket (${safeRelayErrorDiagnostic()})');
       return _FailingNip46Socket(e);
     }
   };
@@ -561,7 +562,8 @@ class Nip46Service implements Nip46Signer {
     final socket = _socketFactory(relay);
     if (socket is _FailingNip46Socket) {
       debugPrint(
-          '[NIP46] Socket open failed; skipping subscribe. error=${socket.error}');
+          '[NIP46] Socket open failed; skipping subscribe. '
+          '${safeRelayErrorDiagnostic()}');
       _connected = false;
       return;
     }

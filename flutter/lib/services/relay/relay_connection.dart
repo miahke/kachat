@@ -13,6 +13,7 @@ import '../api/api_config.dart';
 import 'proxy_down_rule.dart';
 import 'relay_message.dart';
 import 'relay_stats.dart';
+import 'relay_diagnostics.dart';
 
 enum RelayStatus { disconnected, connecting, connected, failed }
 
@@ -475,7 +476,8 @@ class RelayConnection {
       _gate._enqueue(this);
       return;
     }
-    debugPrint('[RelayConnection] socket error for $url: $error');
+    debugPrint('[RelayConnection] socket error '
+        '(${safeRelayErrorDiagnostic()})');
     _setStatus(RelayStatus.failed);
     _scheduleReconnect();
   }

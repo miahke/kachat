@@ -19,6 +19,7 @@ import 'relay_connection.dart'
 import 'relay_message.dart';
 import 'relay_pool.dart';
 import 'relay_stats.dart';
+import 'relay_diagnostics.dart';
 
 /// One role-keyed shard: stable id, relay set and (for critical) DM relays, as `_shardRelaysByRole`.
 
@@ -594,7 +595,8 @@ class _ShardSocket {
       send(PoolFrame.relays(shard.relays, shard.dmRelays));
       onConnected(this);
     } catch (e) {
-      debugPrint('[RelayPoolProxy] Failed to open shard socket ($url): $e');
+      debugPrint('[RelayPoolProxy] Failed to open shard socket '
+          '(${safeRelayErrorDiagnostic()})');
       _closeError = e;
       _onDone();
     }
@@ -1775,7 +1777,8 @@ class RelayPoolProxy implements PoolTransport {
       return;
     }
     if (!_permanentBlacklist.add(url)) return;
-    debugPrint('[RelayPoolProxy] dropping $url for the session: $reason');
+    debugPrint('[RelayPoolProxy] dropping relay for the session: '
+        '${safeRelayRejectionDiagnostic()}');
     _reconcileShards();
   }
 
