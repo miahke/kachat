@@ -77,4 +77,6 @@ Modified 2026-12-04: handle unavailable clipboard access while preserving Tor br
 
 Modified 2026-12-04: reduce repeated chat rendering and reaction-cache serialization, add reduced chat motion and version copy, and harden Android call notification actions and release logging.
 
+Modified 2026-12-05: prevent relay diagnostics from exposing addresses, credentials, or remote error messages.
+
 Rust dependency license texts are provided in third_party/rust-licenses/.
