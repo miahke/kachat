@@ -4,7 +4,7 @@ import 'dart:typed_data';
 
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/foundation.dart' show compute, visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart';
@@ -21,6 +21,11 @@ import 'secure_store.dart';
 class CacheStore {
   CacheStore({this._db, String? account})
       : account = account ?? AccountScope.namespace;
+
+  @visibleForTesting
+  CacheStore.forTesting(Database database, {String? account})
+      : _db = database,
+        account = account ?? AccountScope.namespace;
 
   final String account;
 
@@ -359,7 +364,7 @@ class CacheStore {
     return _withinChannelWindow(_decodeMessages(rows.first['json'] as String?));
   }
 
-  /// Deletes cached reactions targeting [messageIds], which only channel messages use.
+  /// Deletes cached reactions targeting [messageIds].
   Future<void> deleteReactionsFor(Iterable<String> messageIds) async {
     final ids = messageIds.where((id) => id.isNotEmpty).toSet().toList();
     if (ids.isEmpty) return;
@@ -370,6 +375,23 @@ class CacheStore {
       await _database.delete('reactions',
           where: 'messageId IN ($placeholders)', whereArgs: chunk);
     }
+  }
+
+  /// Deletes every reaction row whose target isn't backed by cached channel history.
+  /// This keeps a PM cache wipe safe even when private history was already evicted.
+  Future<Set<String>> deleteReactionsExcept(
+    Iterable<String> allowedMessageIds,
+  ) async {
+    final allowed = allowedMessageIds.where((id) => id.isNotEmpty).toSet();
+    final rows = await _database.query('reactions', columns: ['messageId']);
+    final removed = <String>{
+      for (final row in rows)
+        if (row['messageId'] is String &&
+            !allowed.contains(row['messageId'] as String))
+          row['messageId'] as String,
+    };
+    if (removed.isNotEmpty) await deleteReactionsFor(removed);
+    return removed;
   }
 
   /// Loads every cached channel history by storage key; empty or corrupt records are skipped.

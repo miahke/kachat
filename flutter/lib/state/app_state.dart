@@ -1939,6 +1939,7 @@ class AppStateNotifier extends StateNotifier<AppState> {
 
   /// Channel history is a rolling 24-hour window; set by [NostrController], null in tests.
   void Function()? onAgedChannelMessage;
+  void Function(String messageId)? onReactionCacheChanged;
 
   void Function(String pubkey, int untilMs)? onAutoMuted;
 
@@ -1973,7 +1974,10 @@ class AppStateNotifier extends StateNotifier<AppState> {
           final shared = m.nymMessageId;
           if (shared != null && shared.isNotEmpty) dropped.add(shared);
           _unindexMessage(m);
-          state.reactions.remove(m.id);
+          clearReactionsForMessage(m.id, emit: false);
+          if (shared != null && shared.isNotEmpty && shared != m.id) {
+            clearReactionsForMessage(shared, emit: false);
+          }
         }
       }
       list
@@ -2597,6 +2601,7 @@ class AppStateNotifier extends StateNotifier<AppState> {
     required bool removed,
     String? reactorNym,
   }) {
+    var changed = false;
     if (removed) {
       final byEmoji = _reactors[messageId];
       final reactors = byEmoji?[emoji];
@@ -2605,6 +2610,7 @@ class AppStateNotifier extends StateNotifier<AppState> {
         if (reactors.isEmpty) byEmoji.remove(emoji);
         if (byEmoji.isEmpty) _reactors.remove(messageId);
         _noteReactionCacheChange(messageId);
+        changed = true;
       }
     } else {
       final byEmoji = _reactors.putIfAbsent(messageId, () => {});
@@ -2613,10 +2619,12 @@ class AppStateNotifier extends StateNotifier<AppState> {
       if (reactors[reactor] != nym) {
         reactors[reactor] = nym;
         _noteReactionCacheChange(messageId);
+        changed = true;
       }
     }
     _recomputeReactionTally(messageId);
     _scheduleEmit();
+    if (changed) onReactionCacheChanged?.call(messageId);
   }
 
   /// Moves reaction state from [oldId] to [newId] when an optimistic row adopts its real id.
@@ -2667,6 +2675,24 @@ class AppStateNotifier extends StateNotifier<AppState> {
       return;
     }
     state.reactions[messageId] = tally;
+  }
+
+  /// Removes all canonical and rendered reaction state for a message.
+  void clearReactionsForMessage(String messageId, {bool emit = true}) {
+    if (messageId.isEmpty) return;
+    _reactors.remove(messageId);
+    _reactionCacheRevisions.remove(messageId);
+    state.reactions.remove(messageId);
+    if (emit) _scheduleEmit();
+  }
+
+  /// Clears the local reaction cache after the user wipes on-device storage.
+  void clearReactionCacheState() {
+    _reactors.clear();
+    _reactionCacheRevisions.clear();
+    _reactionLastAction.clear();
+    state.reactions.clear();
+    _scheduleEmit();
   }
 
   String _nymForPubkey(String pubkey) {
@@ -5461,7 +5487,26 @@ class AppStateNotifier extends StateNotifier<AppState> {
       ];
       revisions[id] = revision;
     });
+    // A missing in-memory row can still have a durable SQLite row. Emit a
+    // deletion only for ids known to this database, so unpersisted add/remove
+    // pairs do not create tombstones.
+    for (final id in persisted.keys) {
+      if (_reactors[id]?.isNotEmpty ?? false) continue;
+      entries[id] = const [];
+      revisions[id] = 0; // deletion marker; removed from persisted after commit
+    }
     return (entries: entries, revisions: revisions);
+  }
+
+  /// Revisions for rows loaded from this cache; avoids treating unrelated live
+  /// reactions as already persisted during startup.
+  Map<String, int> reactionRevisionsFor(Iterable<String> messageIds) {
+    final out = <String, int>{};
+    for (final id in messageIds) {
+      final revision = _reactionCacheRevisions[id];
+      if (revision != null) out[id] = revision;
+    }
+    return out;
   }
 
   /// Records channel activity so the sort floats it up.
