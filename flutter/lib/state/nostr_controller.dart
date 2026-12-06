@@ -900,6 +900,7 @@ class NostrController {
       await _loadLeftGroupStore();
       final appState = _ref.read(appStateProvider.notifier);
       bootView.beforeGoLive();
+      _forgetReactionPersistenceBaseline();
       appState.goLive(identity.pubkey, identity.nym);
       bootView.afterGoLive();
       _away.ensureRestored();
@@ -1091,6 +1092,7 @@ class NostrController {
       debugPrint('NostrController.init failed: $e\n$st');
       if (_identity == null) {
         try {
+          _forgetReactionPersistenceBaseline();
           _ref.read(appStateProvider.notifier).reset();
         } catch (_) {}
       }
@@ -2062,6 +2064,7 @@ class NostrController {
       await SecureStore().remove(SecretKeys.pqRoot);
     } catch (_) {}
 
+    _forgetReactionPersistenceBaseline();
     _ref.read(appStateProvider.notifier).reset();
     try {
       _ref.read(notificationHistoryProvider.notifier).clear();
@@ -2251,6 +2254,7 @@ class NostrController {
     _pqRoot = null;
     _pqRootLocked = false;
 
+    _forgetReactionPersistenceBaseline();
     _ref.read(appStateProvider.notifier).reset();
     try {
       _ref.read(notificationHistoryProvider.notifier).clear();
@@ -9385,37 +9389,82 @@ class NostrController {
 
   /// Clears the on-disk cache and mirrors the wipe in the open session.
   Future<void> clearCache() async {
-    final cache = _cache;
-    if (cache == null || !cache.isOpen) return;
-    // Cancel the pending flush so we don't re-write what we're dropping.
-    _flushTimer?.cancel();
-    _flushScheduled = false;
-    _dirtyChannelKeys.clear();
-    _dirtyPmKeys.clear();
-    _storageSync?.resetD1Cursors();
-    _storageSync?.resetChannelCovered();
-    _pendingCursorRecs.clear();
-    await cache.wipe();
-    final appState = _ref.read(appStateProvider);
-    appState.messages.clear();
-    appState.reactions.clear();
-    for (final u in appState.users.values) {
-      u.profile?.about = null;
-    }
-    // Clear session dedup sets so relay backlog can re-ingest the wiped conversations.
-    _ref.read(appStateProvider.notifier).clearSessionDedup();
-    // An empty hydrate republishes state so open conversations re-render empty.
-    _ref.read(appStateProvider.notifier).hydrateReactions(const {});
+    await _runCacheMaintenance((cache) async {
+      // Cancel the pending flush so it can't re-write what we're dropping.
+      _flushTimer?.cancel();
+      _flushScheduled = false;
+      _dirtyChannelKeys.clear();
+      _dirtyPmKeys.clear();
+      _storageSync?.resetD1Cursors();
+      _storageSync?.resetChannelCovered();
+      _pendingCursorRecs.clear();
+      await cache.wipe();
+      if (!identical(_cache, cache)) return;
+      _persistedReactionRevisions[cache]?.clear();
+      final appState = _ref.read(appStateProvider);
+      appState.messages.clear();
+      _ref.read(appStateProvider.notifier).clearReactionCacheState();
+      for (final u in appState.users.values) {
+        u.profile?.about = null;
+      }
+      // Clear session dedup sets so relay backlog can re-ingest the wiped conversations.
+      _ref.read(appStateProvider.notifier).clearSessionDedup();
+    }, scheduleFlushAfter: false);
   }
 
   /// Wipes the on-device PM/group cache when "Cache PMs & Group Chats" is turned off.
   Future<void> clearPmGroupCache() async {
-    final cache = _cache;
-    if (cache == null || !cache.isOpen) return;
-    _dirtyPmKeys.clear();
-    _storageSync?.resetD1Cursors();
-    _pendingCursorRecs.clear();
-    await cache.clearPms();
+    await _runCacheMaintenance((cache) async {
+      final cachedPms = await cache.loadAllPmMessages();
+      if (!identical(_cache, cache)) return;
+      final privateMessageIds = <String>{};
+      for (final messages in cachedPms.values) {
+        for (final message in messages) {
+          if (message.id.isNotEmpty) privateMessageIds.add(message.id);
+          final shared = message.nymMessageId;
+          if (shared != null && shared.isNotEmpty) {
+            privateMessageIds.add(shared);
+          }
+        }
+      }
+      for (final messages in _ref.read(appStateProvider).messages.values) {
+        for (final message in messages) {
+          if (!message.isPM && !message.isGroup) continue;
+          if (message.id.isNotEmpty) privateMessageIds.add(message.id);
+          final shared = message.nymMessageId;
+          if (shared != null && shared.isNotEmpty) {
+            privateMessageIds.add(shared);
+          }
+        }
+      }
+      final cachedChannels = await cache.loadAllChannelMessages();
+      if (!identical(_cache, cache)) return;
+      final publicMessageIds = <String>{};
+      for (final messages in cachedChannels.values) {
+        for (final message in messages) {
+          if (message.id.isNotEmpty) publicMessageIds.add(message.id);
+          final shared = message.nymMessageId;
+          if (shared != null && shared.isNotEmpty) {
+            publicMessageIds.add(shared);
+          }
+        }
+      }
+      // Reaction rows have a messageId-only key; if an ID is shared with a
+      // private history, conservatively clear it with the private cache.
+      publicMessageIds.removeAll(privateMessageIds);
+      // Preserve only rows backed by channel history. This also deletes private
+      // and orphan reaction rows whose PM records were already LRU-evicted.
+      final removed = await cache.deleteReactionsExcept(publicMessageIds);
+      if (!identical(_cache, cache)) return;
+      _persistedReactionRevisions[cache]?.removeWhere(
+        (id, _) => removed.contains(id),
+      );
+      _dirtyPmKeys.clear();
+      _storageSync?.resetD1Cursors();
+      _pendingCursorRecs.clear();
+      await cache.clearPms();
+      if (!identical(_cache, cache)) return;
+    });
   }
 
   // Moderation entry points (role-checked).
@@ -12929,6 +12978,7 @@ class NostrController {
       final cache = CacheStore();
       await cache.open();
       _cache = cache;
+      appState.onReactionCacheChanged = _scheduleReactionCacheFlush;
       _eventTimeCeilings.onChanged = _schedulePersistEventTimeCeilings;
       EventMapper.ceilings = _eventTimeCeilings;
       // PMs hydrate only when caching is enabled; otherwise wipe the store.
@@ -12990,10 +13040,18 @@ class NostrController {
             reactions.keys.where((id) => !held.contains(id)).toList();
         if (orphans.isNotEmpty) {
           reactions.removeWhere((id, _) => !held.contains(id));
-          unawaited(cache.deleteReactionsFor(orphans).catchError((_) {}));
+          try {
+            await cache.deleteReactionsFor(orphans);
+          } catch (_) {
+            // Best effort; keep cache hydration available even if cleanup fails.
+          }
         }
         if (reactions.isNotEmpty) appState.hydrateReactions(reactions);
       }
+      // Seed only rows loaded from this database. This lets a delete before the
+      // first ordinary flush remove its cached row without marking live rows.
+      _persistedReactionRevisions[cache] =
+          appState.reactionRevisionsFor(reactions.keys);
       // Restore the web-of-trust sets so the spam gate isn't cold on launch.
       final trust = await Future.wait([
         cache.loadMetaSet(CacheStore.metaNymchatPubkeys),
@@ -13088,14 +13146,64 @@ class NostrController {
     });
   }
 
+  /// Persists a changed reaction, respecting the existing PM/group cache setting.
+  void _scheduleReactionCacheFlush(String messageId) {
+    if (_cache == null || PanicWipe.inProgress) return;
+    final message = _ref.read(appStateProvider.notifier).messageById(messageId);
+    if (message == null) return;
+    if ((message.isPM || message.isGroup) &&
+        !_ref.read(settingsProvider).cachePMs) {
+      return;
+    }
+    _scheduleFlush();
+  }
+
   /// Profiles as of their last persist (by identity), so a flush writes only changed ones.
   final Map<String, UserProfile> _lastPersistedProfile = {};
 
   // Every database gets an independent set of committed revisions.
   final _persistedReactionRevisions = Expando<Map<String, int>>();
   Future<void>? _cacheFlush;
+  Future<void> _cacheMaintenance = Future<void>.value();
+  bool _cacheWiping = false;
+
+  /// Drops the old database baseline when AppState is replaced or the cache is wiped.
+  void _forgetReactionPersistenceBaseline() {
+    final cache = _cache;
+    if (cache != null) _persistedReactionRevisions[cache]?.clear();
+  }
+
+  Future<void> _runCacheMaintenance(
+    Future<void> Function(CacheStore cache) action, {
+    bool scheduleFlushAfter = true,
+  }) async {
+    final requestedCache = _cache;
+    if (requestedCache == null || !requestedCache.isOpen) return;
+    final previous = _cacheMaintenance;
+    final done = Completer<void>();
+    _cacheMaintenance = done.future;
+    try {
+      await previous;
+      final cache = requestedCache;
+      if (!identical(_cache, cache) || !cache.isOpen) return;
+      _cacheWiping = true;
+      final pendingFlush = _cacheFlush;
+      if (pendingFlush != null) await pendingFlush;
+      if (!identical(_cache, cache)) return;
+      await action(cache);
+    } finally {
+      _cacheWiping = false;
+      done.complete();
+      if (scheduleFlushAfter &&
+          identical(_cache, requestedCache) &&
+          requestedCache.isOpen) {
+        _scheduleFlush();
+      }
+    }
+  }
 
   Future<void> _flush() async {
+    if (_cacheWiping) return;
     final cache = _cache;
     if (cache == null) return;
     // Do not let a slow earlier encode overwrite a newer reaction snapshot.
@@ -13103,7 +13211,9 @@ class NostrController {
       final pending = _cacheFlush!;
       await pending;
     }
-    if (!identical(_cache, cache) || PanicWipe.inProgress) return;
+    if (!identical(_cache, cache) || PanicWipe.inProgress || _cacheWiping) {
+      return;
+    }
     final flush = _flushCache(cache);
     _cacheFlush = flush;
     try {
@@ -13123,9 +13233,23 @@ class NostrController {
     _dirtyChannelKeys.clear();
     _dirtyPmKeys.clear();
     _pendingCursorRecs.clear();
+    var hasReactionWrites = false;
     try {
-      final reactions =
-          _ref.read(appStateProvider.notifier).reactionEntriesSince(persisted);
+      final notifier = _ref.read(appStateProvider.notifier);
+      final reactionDelta = notifier.reactionEntriesSince(persisted);
+      final reactionEntries = <String, List<dynamic>>{};
+      final reactionRevisions = <String, int>{};
+      for (final entry in reactionDelta.entries.entries) {
+        if (entry.value.isNotEmpty) {
+          final message = notifier.messageById(entry.key);
+          // Unknown ids are not safe to persist when they could be private.
+          if (message == null) continue;
+          if ((message.isPM || message.isGroup) && !cachePms) continue;
+        }
+        reactionEntries[entry.key] = entry.value;
+        reactionRevisions[entry.key] = reactionDelta.revisions[entry.key]!;
+      }
+      hasReactionWrites = reactionEntries.isNotEmpty;
 
       // Assemble here, encode in a worker isolate, then write, keeping serialization off the main thread.
       final channelPayload = <String, List<Message>>{};
@@ -13168,12 +13292,13 @@ class NostrController {
             channels: channelPayload,
             pms: pmPayload,
             profiles: profilePayload,
-            reactions: reactions.entries,
+            reactions: reactionEntries,
           ));
 
       // Never write a snapshot that finished encoding after a panic wipe
       // or after this controller replaced its database.
       if (PanicWipe.inProgress || !identical(_cache, cache)) return;
+      final committedReactionEntries = <String, List<dynamic>>{};
       await cache.runInTransaction((txn) async {
         for (final e in encoded.channels.entries) {
           await cache.saveChannelMessagesJson(e.key, e.value, txn);
@@ -13187,7 +13312,17 @@ class NostrController {
               e.key, e.value, encoded.profileKind0Ts[e.key] ?? 0, txn);
         }
         for (final e in encoded.reactions.entries) {
+          final entries = reactionEntries[e.key]!;
+          if (entries.isNotEmpty) {
+            final message = notifier.messageById(e.key);
+            final cachePmsNow = _ref.read(settingsProvider).cachePMs;
+            if (message == null ||
+                ((message.isPM || message.isGroup) && !cachePmsNow)) {
+              continue;
+            }
+          }
           await cache.saveReactionsJson(e.key, e.value, txn);
+          committedReactionEntries[e.key] = entries;
         }
         for (final e in cursorRecs.entries) {
           if (!cachePms && e.key != StorageSync.channelCoveredKey) continue;
@@ -13195,7 +13330,15 @@ class NostrController {
         }
       });
       profilePayload.forEach((pk, p) => _lastPersistedProfile[pk] = p);
-      persisted.addAll(reactions.revisions);
+      for (final entry in committedReactionEntries.entries) {
+        if (entry.value.isEmpty) {
+          // Acknowledge a deletion only after SQLite committed it. The empty
+          // row is also the tombstone, so processed tombstones stay bounded.
+          persisted.remove(entry.key);
+        } else {
+          persisted[entry.key] = reactionRevisions[entry.key]!;
+        }
+      }
       final evictedPm = await cache.enforceLruLimits();
       if (evictedPm > 0) _storageSync?.notePmEvicted(evictedPm);
     } catch (e) {
@@ -13203,6 +13346,12 @@ class NostrController {
       _dirtyPmKeys.addAll(pmKeys);
       cursorRecs.forEach((k, v) => _pendingCursorRecs.putIfAbsent(k, () => v));
       debugPrint('cache flush failed: $e');
+      if (hasReactionWrites &&
+          cache.isOpen &&
+          identical(_cache, cache) &&
+          !_cacheWiping) {
+        _scheduleFlush();
+      }
     }
   }
 

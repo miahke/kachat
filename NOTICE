@@ -79,4 +79,6 @@ Modified 2026-12-04: reduce repeated chat rendering and reaction-cache serializa
 
 Modified 2026-12-05: prevent relay diagnostics from exposing addresses, credentials, or remote error messages.
 
+Modified 2026-12-06: preserve reaction removals in cache and coordinate cache cleanup with writes.
+
 Rust dependency license texts are provided in third_party/rust-licenses/.

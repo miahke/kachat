@@ -415,7 +415,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       if (!ok) return;
     }
     ctrl.setCachePMs(on);
-    if (wasOn && !on) unawaited(nostr.clearPmGroupCache());
+    if (wasOn && !on) {
+      try {
+        await nostr.clearPmGroupCache();
+      } catch (_) {
+        if (mounted) {
+          _systemMessage(tr('Could not clear cached private chats. Try again.'));
+        }
+      }
+    }
   }
 
   void _onFilterPackFlip(String id, bool on) {
