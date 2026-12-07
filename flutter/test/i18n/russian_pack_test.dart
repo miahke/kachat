@@ -20,6 +20,17 @@ void main() {
       reason: 'Reviewed Russian must never depend on machine fallback',
     );
   });
+  test('vault preflight guidance is available in the offline Russian pack', () {
+    const source = 'Vault setup is incomplete and encrypted identity data was '
+        'found. Do not delete it or try enabling encryption again. Before '
+        'taking further action, make sure you can access your saved identity '
+        'backup.';
+    expect(pack[source], 'Настройка шифрования не завершена: обнаружены '
+        'зашифрованные данные личности. Не удаляйте их и не пытайтесь включить '
+        'шифрование снова. Прежде чем предпринимать дальнейшие действия, '
+        'убедитесь, что у вас есть доступ к резервной копии личности.');
+    expect(kAppStringsCatalog, contains(source));
+  });
   test(
     'translations retain placeholders and spaces between composed fragments',
     () {

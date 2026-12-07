@@ -31,6 +31,10 @@ class SecureStoreAdapter implements SecureStoreLike {
   Future<void> wipeAll() => _store.wipeAll();
 }
 
+class VaultPreencryptedSecretsException implements Exception {
+  const VaultPreencryptedSecretsException();
+}
+
 /// Identity encryption at rest: PBKDF2-SHA256 (310k iterations) to AES-GCM-256, blobs `enc:v1:<b64 iv>:<b64 ct>` like the PWA.
 class IdentityVault {
   IdentityVault(this._kv, this._secure,
@@ -114,6 +118,7 @@ class IdentityVault {
     if (!isBio && password.length < 4) {
       throw ArgumentError('Choose a password or PIN of at least 4 characters.');
     }
+    await _ensureNoPreencryptedSecrets();
     final salt = _randomBytes(16);
     final key = await _deriveKey(password, salt);
 
@@ -337,6 +342,9 @@ class IdentityVault {
 
   Future<void> enableBiometric() async {
     if (isEnabled) throw StateError('Encryption is already enabled.');
+    // Check before touching the device-wide biometric slot. It is shared by all
+    // accounts, so a failed preflight must not replace or delete its owner key.
+    await _ensureNoPreencryptedSecrets();
     if (!await biometricAvailable()) {
       throw const BiometricVaultException(BiometricVaultFailure.unavailable);
     }
@@ -366,6 +374,20 @@ class IdentityVault {
       rethrow;
     }
     await _dropPlainSecret();
+  }
+
+  /// Refuses to start a new encryption run over data that is already encrypted.
+  /// A previous interrupted run may have left a mixture of plaintext and
+  /// ciphertext without vault metadata; using a new key would make that
+  /// ciphertext permanently unreadable. Read errors also propagate before any
+  /// writes, so the caller fails closed.
+  Future<void> _ensureNoPreencryptedSecrets() async {
+    for (final name in vaultKeys) {
+      final value = await _secure.get(name);
+      if (value != null && value.startsWith('enc:v1:')) {
+        throw const VaultPreencryptedSecretsException();
+      }
+    }
   }
 
   Future<Map<String, String>> unlockBiometric() async {

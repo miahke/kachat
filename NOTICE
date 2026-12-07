@@ -81,4 +81,6 @@ Modified 2026-12-05: prevent relay diagnostics from exposing addresses, credenti
 
 Modified 2026-12-06: preserve reaction removals in cache and coordinate cache cleanup with writes.
 
+Modified 2026-12-07: protect deep-link diagnostics and reject unsafe vault re-enablement over encrypted identity data.
+
 Rust dependency license texts are provided in third_party/rust-licenses/.

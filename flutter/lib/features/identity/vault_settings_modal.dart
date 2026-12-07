@@ -444,7 +444,12 @@ class _VaultSettingsModalState extends ConsumerState<VaultSettingsModal> {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _error = e.toString();
+        _error = e is VaultPreencryptedSecretsException
+            ? tr('Vault setup is incomplete and encrypted identity data was '
+                'found. Do not delete it or try enabling encryption again. '
+                'Before taking further action, make sure you can access your '
+                'saved identity backup.')
+            : e.toString();
       });
     }
   }
