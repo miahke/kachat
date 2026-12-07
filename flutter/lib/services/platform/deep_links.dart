@@ -279,18 +279,18 @@ class DeepLinkService {
     try {
       final initial = await _appLinks.getInitialLink();
       if (initial != null) _handleUri(initial);
-    } catch (e) {
-      if (kDebugMode) debugPrint('[DeepLinkService] initial link failed: $e');
+    } catch (_) {
+      if (kDebugMode) debugPrint('[DeepLinkService] initial link unavailable');
     }
     try {
       _sub = _appLinks.uriLinkStream.listen(
         _handleUri,
-        onError: (Object e) {
-          if (kDebugMode) debugPrint('[DeepLinkService] stream error: $e');
+        onError: (Object _) {
+          if (kDebugMode) debugPrint('[DeepLinkService] link stream error');
         },
       );
-    } catch (e) {
-      if (kDebugMode) debugPrint('[DeepLinkService] stream listen failed: $e');
+    } catch (_) {
+      if (kDebugMode) debugPrint('[DeepLinkService] link stream unavailable');
     }
   }
 
@@ -304,7 +304,7 @@ class DeepLinkService {
   void _handleUri(Uri uri) {
     final link = parseNymLink(uri.toString());
     if (link == null) {
-      if (kDebugMode) debugPrint('[DeepLinkService] ignored: $uri');
+      if (kDebugMode) debugPrint('[DeepLinkService] ignored unsupported link');
       return;
     }
     dispatchNymLink(link, _target);

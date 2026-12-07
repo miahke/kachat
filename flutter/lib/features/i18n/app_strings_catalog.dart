@@ -1374,6 +1374,7 @@ const List<String> kAppStringsCatalog = <String>[
   'Very High (24 bits)',
   'Very Low (100px)',
   'Very Low (8 bits)',
+  'Vault setup is incomplete and encrypted identity data was found. Do not delete it or try enabling encryption again. Before taking further action, make sure you can access your saved identity backup.',
   'Video call',
   'Visual Transparency',
   'Visual Transparency {options} Choose between Solid or Glass, where messages, modals, sidebars, and other surfaces are rendered with either solid backgrounds or a translucent "Glass" look.',

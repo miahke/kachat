@@ -3020,5 +3020,6 @@
   "Verify the public key and Lightning address with the recipient through a trusted channel.": "Проверьте открытый ключ и адрес Lightning у получателя через доверенный канал связи.",
   "Recipient public key (npub or hex)": "Открытый ключ получателя (npub или hex)",
   "Lightning address": "Адрес Lightning",
-  "Enter a valid public key and Lightning address.": "Введите корректный открытый ключ и адрес Lightning."
+  "Enter a valid public key and Lightning address.": "Введите корректный открытый ключ и адрес Lightning.",
+  "Vault setup is incomplete and encrypted identity data was found. Do not delete it or try enabling encryption again. Before taking further action, make sure you can access your saved identity backup.": "Настройка шифрования не завершена: обнаружены зашифрованные данные личности. Не удаляйте их и не пытайтесь включить шифрование снова. Прежде чем предпринимать дальнейшие действия, убедитесь, что у вас есть доступ к резервной копии личности."
 }
