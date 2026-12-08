@@ -9378,7 +9378,7 @@ class NostrController {
     }
   }
 
-  // Cache size / clear; both no-op before [init].
+  // Cache size returns zero before init; clearing requires an open cache.
 
   /// On-disk cache size in bytes; 0 before the cache opens.
   Future<int> cacheSizeBytes() async {
@@ -9389,7 +9389,25 @@ class NostrController {
 
   /// Clears the on-disk cache and mirrors the wipe in the open session.
   Future<void> clearCache() async {
-    await _runCacheMaintenance((cache) async {
+    final requestedCache = _cache;
+    final requestedEpoch = _teardownEpoch;
+    bool sessionAvailable() =>
+        !_suspended &&
+        !_retired &&
+        _activeTeardowns == 0 &&
+        !PanicWipe.inProgress &&
+        requestedEpoch == _teardownEpoch &&
+        requestedCache != null &&
+        requestedCache.isOpen &&
+        identical(_cache, requestedCache);
+
+    if (!sessionAvailable()) {
+      throw StateError('Local storage cache is unavailable.');
+    }
+    final completed = await _runCacheMaintenance((cache) async {
+      if (!sessionAvailable() || !identical(cache, requestedCache)) {
+        throw StateError('Local storage cache changed during clearing.');
+      }
       // Cancel the pending flush so it can't re-write what we're dropping.
       _flushTimer?.cancel();
       _flushScheduled = false;
@@ -9399,7 +9417,9 @@ class NostrController {
       _storageSync?.resetChannelCovered();
       _pendingCursorRecs.clear();
       await cache.wipe();
-      if (!identical(_cache, cache)) return;
+      if (!sessionAvailable()) {
+        throw StateError('Account changed during cache clearing.');
+      }
       _persistedReactionRevisions[cache]?.clear();
       final appState = _ref.read(appStateProvider);
       appState.messages.clear();
@@ -9409,7 +9429,10 @@ class NostrController {
       }
       // Clear session dedup sets so relay backlog can re-ingest the wiped conversations.
       _ref.read(appStateProvider.notifier).clearSessionDedup();
-    }, scheduleFlushAfter: false);
+    }, scheduleFlushAfter: false, isStillValid: sessionAvailable);
+    if (!completed || !sessionAvailable()) {
+      throw StateError('Local storage cache could not be cleared.');
+    }
   }
 
   /// Wipes the on-device PM/group cache when "Cache PMs & Group Chats" is turned off.
@@ -13173,24 +13196,38 @@ class NostrController {
     if (cache != null) _persistedReactionRevisions[cache]?.clear();
   }
 
-  Future<void> _runCacheMaintenance(
+  Future<bool> _runCacheMaintenance(
     Future<void> Function(CacheStore cache) action, {
     bool scheduleFlushAfter = true,
+    bool Function()? isStillValid,
   }) async {
     final requestedCache = _cache;
-    if (requestedCache == null || !requestedCache.isOpen) return;
+    if (requestedCache == null ||
+        !requestedCache.isOpen ||
+        (isStillValid != null && !isStillValid())) {
+      return false;
+    }
     final previous = _cacheMaintenance;
     final done = Completer<void>();
     _cacheMaintenance = done.future;
     try {
       await previous;
       final cache = requestedCache;
-      if (!identical(_cache, cache) || !cache.isOpen) return;
+      if (!identical(_cache, cache) ||
+          !cache.isOpen ||
+          (isStillValid != null && !isStillValid())) {
+        return false;
+      }
       _cacheWiping = true;
       final pendingFlush = _cacheFlush;
       if (pendingFlush != null) await pendingFlush;
-      if (!identical(_cache, cache)) return;
+      if (!identical(_cache, cache) ||
+          !cache.isOpen ||
+          (isStillValid != null && !isStillValid())) {
+        return false;
+      }
       await action(cache);
+      return isStillValid == null || isStillValid();
     } finally {
       _cacheWiping = false;
       done.complete();

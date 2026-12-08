@@ -289,8 +289,8 @@ class P2PService extends ChangeNotifier {
         case 'ice-candidate':
           _handleIce(senderPubkey, data);
       }
-    } catch (e) {
-      debugPrint('P2P signaling error: $e');
+    } catch (_) {
+      debugPrint('P2P signaling message rejected');
     }
   }
 

@@ -564,6 +564,7 @@
   "Could not access {device}: {error}": "Не удалось получить доступ к {device}: {error}",
   "Could not check yet — try again in a moment.": "Пока не удалось проверить. Попробуйте чуть позже.",
   "Could not clear cached private chats. Try again.": "Не удалось очистить кэш личных чатов и групп. Попробуйте ещё раз.",
+  "Could not clear local storage cache. Try again.": "Не удалось очистить кэш локального хранилища. Попробуйте ещё раз.",
   "Could not find user \"{nym}\". Try ?gift with their full nym (e.g. {example}).": "Не удалось найти пользователя «{nym}». Попробуйте ?gift с полным ником (например, {example}).",
   "Could not lock the sticker.": "Не удалось заблокировать наклейку.",
   "Could not pass that on. Try again in a moment.": "Не удалось передать. Попробуйте чуть позже.",

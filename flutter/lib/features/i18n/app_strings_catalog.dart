@@ -491,6 +491,7 @@ const List<String> kAppStringsCatalog = <String>[
   'Could not access {device}: {error}',
   'Could not check yet — try again in a moment.',
   'Could not clear cached private chats. Try again.',
+  'Could not clear local storage cache. Try again.',
   'Could not start the conversation. Please try again.',
   'Could not read the selected file.',
   'Could not save profile',

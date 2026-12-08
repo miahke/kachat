@@ -73,6 +73,7 @@ import '../toasts/toast_center.dart';
 import '../../state/fallback_notice.dart';
 import 'settings_helpers.dart';
 import 'settings_widgets.dart';
+import 'cache_clear_action.dart';
 import '../../widgets/common/nym_tooltip.dart';
 import '../../widgets/common/dialog_button.dart';
 import '../layout/slide_out_list.dart';
@@ -195,6 +196,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   /// Cache readout; null while the first read is in flight ("Calculating…").
   String? _cacheReadout;
+  int _cacheReadoutGeneration = 0;
+  final CacheClearCoordinator _cacheClearCoordinator = CacheClearCoordinator();
 
   // Section expanded state, all open by default; restored and persisted per toggle.
   final Map<String, bool> _open = {
@@ -337,16 +340,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   /// Formats the on-device cache size, an empty state, or an unavailable state.
   Future<void> _loadCacheSize() async {
+    final generation = ++_cacheReadoutGeneration;
     final controller = ref.read(nostrControllerProvider);
     try {
       final bytes = await controller.cacheSizeBytes();
-      if (!mounted) return;
+      if (!mounted || generation != _cacheReadoutGeneration) return;
       setState(() {
         _cacheReadout =
             cacheReadoutFor(ref.read(appStateProvider), realBytes: bytes);
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || generation != _cacheReadoutGeneration) return;
       // Honest failure state when the store errors.
       setState(() => _cacheReadout = tr(
           'Cache unavailable ({error}) — cache disabled in this app',
@@ -1019,30 +1023,45 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
-  /// Confirms, wipes the on-device cache (best-effort), then toasts and closes.
   Future<void> _clearCache() async {
-    final ok = await showAppConfirm(
-      context,
-      tr('Clear cached channel history, PMs, group chats, profiles, and '
-          'reactions? This will not log you out or change your settings.'),
-      okLabel: tr('Clear'),
-      danger: true,
+    if (_cacheClearCoordinator.pending) return;
+    final route = ModalRoute.of(context);
+    final operation = _cacheClearCoordinator.run(
+      confirm: () async {
+        final confirmed = await showAppConfirm(
+          context,
+          tr('Clear cached channel history, PMs, group chats, profiles, and '
+              'reactions? This will not log you out or change your settings.'),
+          okLabel: tr('Clear'),
+          danger: true,
+        );
+        return confirmed && mounted && route?.isCurrent == true;
+      },
+      clear: () {
+        ++_cacheReadoutGeneration;
+        return ref.read(nostrControllerProvider).clearCache();
+      },
+      onSuccess: () => _cacheClearSucceeded(route),
+      onFailure: (error) => _cacheClearFailed(route, error),
     );
-    if (!ok || !mounted) return;
-    final controller = ref.read(nostrControllerProvider);
-    // Reflect the in-flight wipe in the readout.
-    setState(() => _cacheReadout = null);
-    try {
-      await controller.clearCache();
-    } catch (_) {
-      // Best-effort.
-    }
-    if (!mounted) return;
+    await operation;
+  }
+
+  void _cacheClearSucceeded(ModalRoute<dynamic>? route) {
+    if (!mounted || route?.isActive != true) return;
+    ++_cacheReadoutGeneration;
     setState(() => _cacheReadout = tr('No cached data on device yet'));
     _systemMessage(tr(
         'Local storage cache cleared. Settings, group memberships, and login '
         'preserved.'));
-    Navigator.of(context).pop();
+    if (route!.isCurrent) Navigator.of(context).pop();
+  }
+
+  void _cacheClearFailed(ModalRoute<dynamic>? route, Object _) {
+    if (!mounted || route?.isActive != true) return;
+    final message = tr('Could not clear local storage cache. Try again.');
+    setState(() => _cacheReadout = message);
+    _systemMessage(message);
   }
 
   /// Confirms, wipes settings keys, resets moderation sets and reloads Settings so everything reverts live.
