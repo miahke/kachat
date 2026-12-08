@@ -83,4 +83,6 @@ Modified 2026-12-06: preserve reaction removals in cache and coordinate cache cl
 
 Modified 2026-12-07: protect deep-link diagnostics and reject unsafe vault re-enablement over encrypted identity data.
 
+Modified 2026-12-08: report unsuccessful cache clearing and keep malformed inbound P2P signaling payloads out of parse diagnostics.
+
 Rust dependency license texts are provided in third_party/rust-licenses/.
