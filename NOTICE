@@ -85,4 +85,6 @@ Modified 2026-12-07: protect deep-link diagnostics and reject unsafe vault re-en
 
 Modified 2026-12-08: report unsuccessful cache clearing and keep malformed inbound P2P signaling payloads out of parse diagnostics.
 
+Modified 2026-12-09: omit sensitive exception details from P2P transfer diagnostics.
+
 Rust dependency license texts are provided in third_party/rust-licenses/.
