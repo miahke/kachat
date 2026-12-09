@@ -182,8 +182,8 @@ class P2PService extends ChangeNotifier {
           tags: payload.tags,
           content: payload.content,
         );
-      } catch (e) {
-        debugPrint('P2P unseeded broadcast failed: $e');
+      } catch (_) {
+        debugPrint('P2P unseeded broadcast failed');
       }
     }
     _system('Stopped seeding file${offer != null ? ': ${offer.name}' : ''}');
@@ -283,16 +283,20 @@ class P2PService extends ChangeNotifier {
       if (data is! Map<String, dynamic>) return;
       switch (data['type']) {
         case 'offer':
-          _handleOffer(senderPubkey, data);
+          unawaited(_handleSignalSafely(_handleOffer(senderPubkey, data)));
         case 'answer':
-          _handleAnswer(senderPubkey, data);
+          unawaited(_handleSignalSafely(_handleAnswer(senderPubkey, data)));
         case 'ice-candidate':
-          _handleIce(senderPubkey, data);
+          unawaited(_handleSignalSafely(_handleIce(senderPubkey, data)));
       }
     } catch (_) {
       debugPrint('P2P signaling message rejected');
     }
   }
+
+  Future<void> _handleSignalSafely(Future<void> handler) => handler.catchError(
+        (Object _) => debugPrint('P2P signaling handler failed'),
+      );
 
   Future<_P2PConnection> _createConnection(
       String peerPubkey, String transferId, bool isInitiator) async {
@@ -578,8 +582,8 @@ class P2PService extends ChangeNotifier {
       await file.writeAsBytes(bytes, flush: true);
       await SharePlus.instance.share(ShareParams(
           files: [XFile(path)], subject: filename, sharePositionOrigin: shareOriginOf(null)));
-    } catch (e) {
-      debugPrint('P2P save download failed: $e');
+    } catch (_) {
+      debugPrint('P2P save download failed');
       _system('Downloaded "$filename" but could not open the save dialog');
     }
   }
@@ -707,7 +711,7 @@ class P2PService extends ChangeNotifier {
           tags: payload.tags,
           content: payload.content,
         )
-        .catchError((Object e) => debugPrint('P2P signal publish failed: $e')));
+        .catchError((Object _) => debugPrint('P2P signal publish failed')));
   }
 
   void _system(String message) => onSystemMessage?.call(message);
