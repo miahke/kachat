@@ -27,6 +27,8 @@ const String kSendingVoice = 'Sending voice message…';
 const String kSendingVideoNote = 'Sending video note…';
 const String kVoiceSendFailed = "Couldn't send the voice message: {error}";
 const String kVideoNoteSendFailed = "Couldn't send the video note: {error}";
+const String kMediaNoteRecordingUnreadable =
+    "Couldn't open the recording. Please record it again.";
 const String kRecordingEmpty = 'the recording is empty';
 const String kVoiceRecordingFailed = 'The recording failed: {error}';
 const String kNoRecordingToSend = "There's no recording to send.";
@@ -155,22 +157,24 @@ class MediaNoteSender {
     Uint8List bytes;
     try {
       bytes = await readFile(path);
-      if (bytes.isEmpty) {
-        throw kind == 'voice'
-            ? const VoiceRecordingFailure(kVoiceNoData)
-            : StateError(tr(kRecordingEmpty));
-      }
-    } catch (e) {
-      debugPrint('[media-note] $kind recording unreadable: $e');
-      notice(e is VoiceRecordingFailure
-          ? voiceStopFailureText(error: e)
-          : tr(failText, {'error': _short(e)}));
+    } catch (_) {
+      debugPrint('[media-note] $kind recording unreadable');
+      notice(tr(kMediaNoteRecordingUnreadable));
       return false;
     } finally {
       try {
         final f = File(path);
         if (f.existsSync()) f.deleteSync();
       } catch (_) {}
+    }
+    if (bytes.isEmpty) {
+      debugPrint('[media-note] $kind recording unreadable');
+      notice(kind == 'voice'
+          ? voiceStopFailureText(
+              error: const VoiceRecordingFailure(kVoiceNoData),
+            )
+          : tr(failText, {'error': tr(kRecordingEmpty)}));
+      return false;
     }
     List<int> waveform = const [];
     if (kind == 'voice') {
