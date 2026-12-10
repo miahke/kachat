@@ -9437,9 +9437,43 @@ class NostrController {
 
   /// Wipes the on-device PM/group cache when "Cache PMs & Group Chats" is turned off.
   Future<void> clearPmGroupCache() async {
-    await _runCacheMaintenance((cache) async {
+    if (_pmGroupCacheClearPendingDisposed || _retired || _suspended) {
+      throw StateError('Private cache clearing is unavailable.');
+    }
+    if (_pmGroupCacheClearPending.value) {
+      throw StateError('Private cache clearing is already in progress.');
+    }
+    _pmGroupCacheClearPending.value = true;
+    try {
+      await _clearPmGroupCache();
+    } finally {
+      if (!_pmGroupCacheClearPendingDisposed) {
+        _pmGroupCacheClearPending.value = false;
+      }
+    }
+  }
+
+  Future<void> _clearPmGroupCache() async {
+    final requestedCache = _cache;
+    final requestedEpoch = _teardownEpoch;
+    bool sessionAvailable() =>
+        !_suspended &&
+        !_retired &&
+        _activeTeardowns == 0 &&
+        !PanicWipe.inProgress &&
+        requestedEpoch == _teardownEpoch &&
+        requestedCache != null &&
+        requestedCache.isOpen &&
+        identical(_cache, requestedCache);
+
+    final completed = await _runCacheMaintenance((cache) async {
+      if (!sessionAvailable() || !identical(cache, requestedCache)) {
+        throw StateError('Private cache changed during clearing.');
+      }
       final cachedPms = await cache.loadAllPmMessages();
-      if (!identical(_cache, cache)) return;
+      if (!sessionAvailable()) {
+        throw StateError('Account changed during private cache clearing.');
+      }
       final privateMessageIds = <String>{};
       for (final messages in cachedPms.values) {
         for (final message in messages) {
@@ -9461,7 +9495,9 @@ class NostrController {
         }
       }
       final cachedChannels = await cache.loadAllChannelMessages();
-      if (!identical(_cache, cache)) return;
+      if (!sessionAvailable()) {
+        throw StateError('Account changed during private cache clearing.');
+      }
       final publicMessageIds = <String>{};
       for (final messages in cachedChannels.values) {
         for (final message in messages) {
@@ -9478,7 +9514,9 @@ class NostrController {
       // Preserve only rows backed by channel history. This also deletes private
       // and orphan reaction rows whose PM records were already LRU-evicted.
       final removed = await cache.deleteReactionsExcept(publicMessageIds);
-      if (!identical(_cache, cache)) return;
+      if (!sessionAvailable()) {
+        throw StateError('Account changed during private cache clearing.');
+      }
       _persistedReactionRevisions[cache]?.removeWhere(
         (id, _) => removed.contains(id),
       );
@@ -9486,8 +9524,13 @@ class NostrController {
       _storageSync?.resetD1Cursors();
       _pendingCursorRecs.clear();
       await cache.clearPms();
-      if (!identical(_cache, cache)) return;
-    });
+      if (!sessionAvailable()) {
+        throw StateError('Account changed during private cache clearing.');
+      }
+    }, isStillValid: sessionAvailable);
+    if (!completed || !sessionAvailable()) {
+      throw StateError('Private cache could not be cleared.');
+    }
   }
 
   // Moderation entry points (role-checked).
@@ -13189,6 +13232,10 @@ class NostrController {
   Future<void>? _cacheFlush;
   Future<void> _cacheMaintenance = Future<void>.value();
   bool _cacheWiping = false;
+  final ValueNotifier<bool> _pmGroupCacheClearPending = ValueNotifier(false);
+  bool _pmGroupCacheClearPendingDisposed = false;
+  ValueListenable<bool> get pmGroupCacheClearPending =>
+      _pmGroupCacheClearPending;
 
   /// Drops the old database baseline when AppState is replaced or the cache is wiped.
   void _forgetReactionPersistenceBaseline() {
@@ -13233,7 +13280,8 @@ class NostrController {
       done.complete();
       if (scheduleFlushAfter &&
           identical(_cache, requestedCache) &&
-          requestedCache.isOpen) {
+          requestedCache.isOpen &&
+          (isStillValid == null || isStillValid())) {
         _scheduleFlush();
       }
     }
@@ -18381,6 +18429,8 @@ class NostrController {
     await _cache?.close();
     await _service?.stop();
     _api?.dispose();
+    _pmGroupCacheClearPendingDisposed = true;
+    _pmGroupCacheClearPending.dispose();
   }
 }
 

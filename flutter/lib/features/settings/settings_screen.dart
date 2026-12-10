@@ -74,6 +74,7 @@ import '../../state/fallback_notice.dart';
 import 'settings_helpers.dart';
 import 'settings_widgets.dart';
 import 'cache_clear_action.dart';
+import 'cache_pm_action.dart';
 import '../../widgets/common/nym_tooltip.dart';
 import '../../widgets/common/dialog_button.dart';
 import '../layout/slide_out_list.dart';
@@ -389,6 +390,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   static int _proximityAsk = 0;
 
   bool _cachePMsPending = false;
+  bool _cachePMsClearFailed = false;
 
   Future<void> _onProximityFlip(bool on) async {
     final ctrl = ref.read(settingsProvider.notifier);
@@ -403,31 +405,90 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool? _proximityPending;
 
   Future<void> _onCachePMsFlip(bool on) async {
+    if (_cachePMsPending ||
+        ref.read(nostrControllerProvider).pmGroupCacheClearPending.value) {
+      return;
+    }
     final ctrl = ref.read(settingsProvider.notifier);
     final nostr = ref.read(nostrControllerProvider);
+    final route = ModalRoute.of(context);
     final wasOn = ref.read(settingsProvider).cachePMs;
-    if (wasOn && !on) {
-      setState(() => _cachePMsPending = true);
-      final ok = await showAppConfirm(
-        context,
-        tr(kCachePMsOffBody),
-        title: tr(kCachePMsOffTitle),
-        okLabel: tr(kCachePMsOffOk),
-        danger: true,
-      );
-      if (mounted) setState(() => _cachePMsPending = false);
-      if (!ok) return;
-    }
-    ctrl.setCachePMs(on);
-    if (wasOn && !on) {
-      try {
-        await nostr.clearPmGroupCache();
-      } catch (_) {
-        if (mounted) {
-          _systemMessage(tr('Could not clear cached private chats. Try again.'));
-        }
+    if (on) {
+      if (!mounted || !identical(ref.read(nostrControllerProvider), nostr) ||
+          nostr.suspended) {
+        return;
       }
+      ctrl.setCachePMs(true);
+      if (_cachePMsClearFailed) setState(() => _cachePMsClearFailed = false);
+      return;
     }
+
+    if (!wasOn) return;
+    setState(() => _cachePMsPending = true);
+    try {
+      final result = await disablePmCacheAndClear(
+        confirm: () => showAppConfirm(
+          context,
+          tr(kCachePMsOffBody),
+          title: tr(kCachePMsOffTitle),
+          okLabel: tr(kCachePMsOffOk),
+          danger: true,
+        ),
+        disableCacheIfCurrent: () {
+          if (!mounted || route?.isCurrent != true ||
+              !identical(ref.read(nostrControllerProvider), nostr) ||
+              nostr.suspended ||
+              nostr.pmGroupCacheClearPending.value) {
+            return false;
+          }
+          ctrl.setCachePMs(false);
+          return true;
+        },
+        clear: nostr.clearPmGroupCache,
+      );
+      if (!mounted || route?.isActive != true || nostr.suspended ||
+          !identical(ref.read(nostrControllerProvider), nostr)) {
+        return;
+      }
+      if (result == CachePmClearResult.cancelled) return;
+      _setPmCacheClearResult(result == CachePmClearResult.cleared);
+      if (result == CachePmClearResult.failed && route?.isCurrent == true) {
+        _systemMessage(tr('Could not clear cached private chats. Try again.'));
+      }
+    } finally {
+      if (mounted) setState(() => _cachePMsPending = false);
+    }
+  }
+
+  Future<void> _retryClearPmGroupCache() async {
+    if (_cachePMsPending || !mounted) return;
+    final nostr = ref.read(nostrControllerProvider);
+    final route = ModalRoute.of(context);
+    if (ref.read(settingsProvider).cachePMs || nostr.suspended ||
+        nostr.pmGroupCacheClearPending.value) {
+      return;
+    }
+    setState(() => _cachePMsPending = true);
+    try {
+      final cleared = await retryPmCacheClear(
+        cachingEnabled: ref.read(settingsProvider).cachePMs,
+        clear: nostr.clearPmGroupCache,
+      );
+      if (!mounted || route?.isActive != true || nostr.suspended ||
+          !identical(ref.read(nostrControllerProvider), nostr)) {
+        return;
+      }
+      _setPmCacheClearResult(cleared);
+      if (!cleared && route?.isCurrent == true) {
+        _systemMessage(tr('Could not clear cached private chats. Try again.'));
+      }
+    } finally {
+      if (mounted) setState(() => _cachePMsPending = false);
+    }
+  }
+
+  void _setPmCacheClearResult(bool cleared) {
+    setState(() => _cachePMsClearFailed = !cleared);
   }
 
   void _onFilterPackFlip(String id, bool on) {
@@ -2725,6 +2786,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   List<_GroupSpec> _data(Settings s, SettingsController ctrl) {
     final transfers = ref.watch(visibleSettingsTransfersProvider);
+    final nostr = ref.watch(nostrControllerProvider);
     return [
       // Keep-alive first, offered only where the platform can honor it.
       if (BackgroundConnectivityService.isSupported)
@@ -2755,17 +2817,40 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ctrl.setLowDataMode(v);
         },
       ),
-      _toggleSpec(
-        key: 'cachePMs',
-        label: tr('Cache PMs & Group Chats On Device'),
-        hint: tr('When enabled, decrypted private messages and group chats '
-            'are stored on this device so they appear instantly on app '
-            "launch. Disable if you'd rather not have decrypted message "
-            'content kept at rest in app storage. Toggling off clears the '
-            'existing cached PM/group data.'),
-        value: s.cachePMs,
-        onChanged:
-            _cachePMsPending ? null : (v) => unawaited(_onCachePMsFlip(v)),
+      _GroupSpec(
+        text: '${tr('Cache PMs & Group Chats On Device')} '
+            '${tr('When enabled, decrypted private messages and group chats '
+                'are stored on this device so they appear instantly on app '
+                "launch. Disable if you'd rather not have decrypted message "
+                'content kept at rest in app storage. Toggling off clears the '
+                'existing cached PM/group data.')} ${tr('Clear now')}',
+        child: ValueListenableBuilder<bool>(
+          valueListenable: nostr.pmGroupCacheClearPending,
+          builder: (context, accountPending, _) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SettingsToggleRow(
+                key: const ValueKey('setting-cachePMs'),
+                label: tr('Cache PMs & Group Chats On Device'),
+                hint: tr('When enabled, decrypted private messages and group chats '
+                    'are stored on this device so they appear instantly on app '
+                    "launch. Disable if you'd rather not have decrypted message "
+                    'content kept at rest in app storage. Toggling off clears the '
+                    'existing cached PM/group data.'),
+                value: s.cachePMs,
+                onChanged: _cachePMsPending || accountPending
+                    ? null
+                    : (v) => unawaited(_onCachePMsFlip(v)),
+              ),
+              CachePmClearRetry(
+                cachingEnabled: s.cachePMs,
+                pending: _cachePMsPending || accountPending,
+                failed: _cachePMsClearFailed,
+                onRetry: () => unawaited(_retryClearPmGroupCache()),
+              ),
+            ],
+          ),
+        ),
       ),
       _GroupSpec(
         text: tr('Transfer Settings to Another User Recipient npub or hex '
