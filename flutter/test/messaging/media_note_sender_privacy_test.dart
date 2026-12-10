@@ -24,7 +24,7 @@ void main() {
         upload: (_, _) async => null,
         sendContent: (_, _) async {},
         sendMesh: (_, _, _, _) async => null,
-        notice: (text, {bool _ = false}) => notices.add(text),
+        notice: (text, {retry = false}) => notices.add(text),
         readFile: (_) async => throw const FileSystemException(
           privateDetail,
           privatePath,
@@ -68,7 +68,7 @@ void main() {
         upload: (_, _) async => null,
         sendContent: (_, _) async {},
         sendMesh: (_, _, _, _) async => null,
-        notice: (text, {bool _ = false}) => notices.add(text),
+        notice: (text, {retry = false}) => notices.add(text),
         readFile: (_) async => throw const VoiceRecordingFailure(privateReason),
       );
 
