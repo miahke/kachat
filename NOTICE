@@ -89,4 +89,6 @@ Modified 2026-12-09: omit sensitive exception details from P2P transfer diagnost
 
 Modified 2026-12-10: report and retry interrupted private-cache clearing, and protect media recording error details.
 
+Modified 2026-12-11: protect composer attachments and pending consent from conversation switches.
+
 Rust dependency license texts are provided in third_party/rust-licenses/.

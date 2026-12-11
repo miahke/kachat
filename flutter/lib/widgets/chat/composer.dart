@@ -145,6 +145,37 @@ class Composer extends ConsumerStatefulWidget {
 
 class _ComposerState extends ConsumerState<Composer>
     with WidgetsBindingObserver {
+  late final ValueNotifier<int> _viewSwitches;
+
+  void _invalidateViewWork() {
+    _uploadCancelled = true;
+    _endAllUploadActivities();
+    _attachments.clear();
+    // A view switch can occur during a build. Refresh after the frame while
+    // invalidating work synchronously, even for A → B → A in one frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() {});
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  bool _viewIsCurrent(int epoch, ChatView view) =>
+      mounted && _viewSwitches.value == epoch && _chatView() == view;
+
+  @visibleForTesting
+  void debugAddAttachment(ComposerAttachment attachment) =>
+      setState(() => _attachments.add(attachment));
+
+  @visibleForTesting
+  Future<void> debugUploadAttachment(ComposerAttachment attachment) =>
+      _uploadAttachment(attachment);
+
+  @visibleForTesting
+  void debugSetDraft(String text) => _controller.text = text;
+
+  @visibleForTesting
+  Future<void> debugSend() => _send();
+
   final _controller = EmojiSentinelController();
   final _focus = FocusNode();
   final _sendMenuFocus = FocusNode(debugLabel: 'sendMenuBtn');
@@ -527,6 +558,7 @@ class _ComposerState extends ConsumerState<Composer>
 
   @override
   void dispose() {
+    _viewSwitches.removeListener(_invalidateViewWork);
     final hintTop = _hintTop;
     final reported = _hintReported;
     if (hintTop != null && reported != null) {
@@ -681,6 +713,8 @@ class _ComposerState extends ConsumerState<Composer>
   @override
   void initState() {
     super.initState();
+    _viewSwitches = ref.read(appStateProvider.notifier).conversationChanges;
+    _viewSwitches.addListener(_invalidateViewWork);
     // Seed the draft key so the first switch away saves the unsent input.
     _activeDraftKey = ComposerDrafts.keyFor(ref.read(currentViewProvider),
         owner: _draftOwner);
@@ -1364,11 +1398,12 @@ class _ComposerState extends ConsumerState<Composer>
   String _draftText() => _controller.expand(_controller.text);
 
   Future<bool> _consentFor(String content,
-      ({String author, String text, String fullText})? quote) async {
+      ({String author, String text, String fullText})? quote,
+      {bool Function()? isCurrent}) async {
     final controller = ref.read(nostrControllerProvider);
     if (!controller.needsAiConsent(content)) return true;
     if (await AiConsent.instance.ensure()) return true;
-    if (mounted) {
+    if (mounted && (isCurrent?.call() ?? true)) {
       _pendingQuote = quote;
       setState(() {});
       _onSystemMessage(AiConsentStrings.offNotice);
@@ -1377,6 +1412,8 @@ class _ComposerState extends ConsumerState<Composer>
   }
 
   Future<void> _send() async {
+    final epoch = _viewSwitches.value;
+    final view = _chatView();
     final typed = _draftText();
     final controller = ref.read(nostrControllerProvider);
 
@@ -1419,8 +1456,11 @@ class _ComposerState extends ConsumerState<Composer>
     }
     final quote = _pendingQuote;
     final content = _composeOutgoing(composed);
-    if (!await _consentFor(content, quote)) return;
-    if (!mounted) return;
+    if (!await _consentFor(content, quote,
+        isCurrent: () => _viewIsCurrent(epoch, view))) {
+      return;
+    }
+    if (!_viewIsCurrent(epoch, view)) return;
 
     // `?`/@Nymbot interception and `/` commands are handled inside sendCurrent.
     controller.sendCurrent(content);
@@ -1637,6 +1677,11 @@ class _ComposerState extends ConsumerState<Composer>
 
   /// Never throws: a failure marks only that tile retryable.
   Future<void> _uploadAttachment(ComposerAttachment a) async {
+    final epoch = _viewSwitches.value;
+    final view = _chatView();
+    bool current() => _viewIsCurrent(epoch, view) &&
+        !_uploadCancelled && _attachments.contains(a);
+    if (!current()) return;
     final bytes = a.bytes;
     if (bytes == null || bytes.isEmpty) return;
     if (mounted) {
@@ -1654,6 +1699,7 @@ class _ComposerState extends ConsumerState<Composer>
     ComposerUploadVariant? variant;
     try {
       final prepared = await _prepareUpload(a, bytes);
+      if (!current()) return;
       variant = prepared.variant;
       if (mounted) setState(() {});
       url = await ref
@@ -1665,8 +1711,7 @@ class _ComposerState extends ConsumerState<Composer>
     } finally {
       _endUploadActivity(a);
     }
-    if (!mounted) return;
-    if (_uploadCancelled) return;
+    if (!current()) return;
     setState(() {
       if (url == null || url.isEmpty) {
         a.status = ComposerAttachmentStatus.failed;
@@ -1711,6 +1756,9 @@ class _ComposerState extends ConsumerState<Composer>
 
   /// Picks one or more media and uploads each to Blossom.
   Future<void> _pickAndUploadImage({List<XFile>? preselected}) async {
+    final epoch = _viewSwitches.value;
+    final initialView = _chatView();
+    bool current() => _viewIsCurrent(epoch, initialView);
     List<XFile> picked;
     if (preselected != null) {
       picked = preselected;
@@ -1722,7 +1770,7 @@ class _ComposerState extends ConsumerState<Composer>
         return; // Picker unavailable (tests/desktop).
       }
     }
-    if (picked.isEmpty) return;
+    if (!current() || picked.isEmpty) return;
 
     // Mesh view has no Blossom server, so send the media over the mesh as a file.
     final meshBridge = ref.read(meshControllerProvider.notifier).bridge;
@@ -1735,6 +1783,7 @@ class _ComposerState extends ConsumerState<Composer>
         } catch (_) {
           continue;
         }
+        if (!current()) return;
         if (bytes.isEmpty) continue;
         final mime = f.mimeType ?? _guessImageMime(f.name);
         if (!_composerHd && compressibleImageMime(mime)) {
@@ -1743,10 +1792,12 @@ class _ComposerState extends ConsumerState<Composer>
               quality: MediaNoteLimits.meshPhotoQuality);
           if (small != null) bytes = small;
         }
+        if (!current()) return;
         final sendMime =
             compressibleImageMime(mime) && !_composerHd ? 'image/jpeg' : mime;
         final ok = meshSizeCheck(bytes.length).ok &&
             await meshBridge.sendFileFromComposer(view, f.name, sendMime, bytes);
+        if (!current()) return;
         if (!ok) {
           _onSystemMessage(tr(MediaNoteReasons.meshTooLarge,
               {'size': formatBytes(bytes.length)}));
@@ -1766,6 +1817,7 @@ class _ComposerState extends ConsumerState<Composer>
       } catch (_) {
         continue;
       }
+      if (!current()) return;
       if (bytes.length > _maxUploadBytes) {
         _onSystemMessage(tr('Files must be under 50MB.'));
         continue;
@@ -1780,14 +1832,14 @@ class _ComposerState extends ConsumerState<Composer>
         bytes: bytes,
       ));
     }
-    if (fresh.isEmpty || !mounted) return;
+    if (fresh.isEmpty || !current()) return;
     setState(() => _attachments.addAll(fresh));
 
     for (final a in fresh) {
-      if (!mounted || _uploadCancelled) break;
+      if (!current() || _uploadCancelled) break;
       await _uploadAttachment(a);
     }
-    if (mounted) _focus.requestFocus();
+    if (current()) _focus.requestFocus();
   }
 
 
