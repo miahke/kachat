@@ -1239,6 +1239,7 @@ class AppStateNotifier extends StateNotifier<AppState> {
   @override
   void dispose() {
     _geoPresenceFlush?.cancel();
+    conversationChanges.dispose();
     FilterPacks.removeListener(_onFilterPacksChanged);
     _spamFilterWatchers.remove(_onFilterPacksChanged);
     super.dispose();
@@ -1617,6 +1618,7 @@ class AppStateNotifier extends StateNotifier<AppState> {
     _pendingDeletions.clear();
     _msgByAnyId.clear();
     _convKeyByAnyId.clear();
+    conversationChanges.value++;
     state = AppState.live(pubkey, nym);
     state.nymchatPubkeys.addAll(kTrustRootPubkeys);
     // Seeds Nymbot with its brand avatar and an always-online status so every surface renders it consistently.
@@ -1656,6 +1658,7 @@ class AppStateNotifier extends StateNotifier<AppState> {
     _deletedEventIds.clear();
     _msgByAnyId.clear();
     _convKeyByAnyId.clear();
+    conversationChanges.value++;
     state = AppState.empty();
   }
 
@@ -4268,6 +4271,9 @@ class AppStateNotifier extends StateNotifier<AppState> {
 
   final ValueNotifier<int> viewSwitches = ValueNotifier<int>(0);
 
+  /// Changes synchronously before moving to a different conversation.
+  final ValueNotifier<int> conversationChanges = ValueNotifier<int>(0);
+
   ChatView get currentView => state.view;
 
   AppState get currentState => state;
@@ -4287,6 +4293,7 @@ class AppStateNotifier extends StateNotifier<AppState> {
     }
     final viewGateFn = viewGate;
     if (viewGateFn != null && !viewGateFn(state.view, view)) return;
+    if (view != state.view) conversationChanges.value++;
     _lastSwitchWasBootRestore = _restoringBootView;
     _forceNewColumnHint = forceNewColumn;
     _viewSwitchCount++;
