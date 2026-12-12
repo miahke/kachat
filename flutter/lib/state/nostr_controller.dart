@@ -266,6 +266,7 @@ class NostrController {
       _scheduleHiddenTrayClear();
     };
     _ref.listen<ActiveThread?>(activeThreadProvider, (prev, next) {
+      _activeThreadEpoch++;
       if (next != null) _markOpenThreadSeen();
     });
     _ref.read(blockedRelaysProvider.notifier).onLocalChange = syncSettings;
@@ -2114,6 +2115,12 @@ class NostrController {
   bool _suspended = false;
   bool _retired = false;
   int _teardownEpoch = 0;
+  int _activeThreadEpoch = 0;
+
+  int get activeThreadEpoch => _activeThreadEpoch;
+
+  Object get aiConsentScope =>
+      _BotConsentScope(this, _service, _teardownEpoch);
   int _activeTeardowns = 0;
 
   @visibleForTesting
@@ -5838,6 +5845,9 @@ class NostrController {
     }
     final view = _ref.read(appStateProvider).view;
     if (view.kind != ViewKind.channel) return false;
+    final routeContext = _captureBotRouteContext();
+    bool isCurrent() => _botRouteContextIsCurrent(routeContext);
+    bool isSessionCurrent() => _botRouteSessionIsCurrent(routeContext);
     final threadTarget = _threadBotTarget();
     final ask = anonNymbotTriggers(
       body: _quoteBody(trimmed),
@@ -5860,21 +5870,38 @@ class NostrController {
               ?.shouldSendOverMesh(view) ??
           false,
     );
-    if (blocked == null && !await AiConsent.instance.ensure()) {
+    if (blocked == null &&
+        !await AiConsent.instance
+            .ensure(isCurrent: isCurrent, scope: routeContext.scope)) {
+      if (!isCurrent()) return false;
       _emitSystemMessage(AiConsentStrings.offNotice);
       return false;
     }
+    if (!isCurrent()) return false;
     final request = blocked == null
-        ? await _botChannelRequest(trimmed, threadTarget, anon: true)
+        ? await _botChannelRequest(trimmed, threadTarget,
+            anon: true,
+            viewOverride: routeContext.view,
+            threadRootOverride: routeContext.threadRoot,
+            isCurrent: isCurrent)
         : null;
+    if (!isCurrent()) return false;
     final lane = _openAnonLane();
-    final sender = await _sendChannelPseudonymous(trimmed, lane);
+    final sender = await _sendChannelPseudonymous(trimmed, lane,
+        viewOverride: routeContext.view,
+        threadRootOverride: routeContext.threadRoot,
+        isCurrent: isCurrent);
     if (sender == null || request == null) _closeAnonLane(lane);
     if (sender == null) return false;
+    if (!isSessionCurrent()) {
+      _closeAnonLane(lane);
+      return false;
+    }
     if (blocked != null) {
       unawaited(Future<void>(() => _anonBotNotice(blocked)));
     } else if (request != null) {
-      unawaited(_askNymbotAnonymously(request, sender, view.storageKey, lane));
+      unawaited(_askNymbotAnonymously(request, sender, view.storageKey, lane,
+          isCurrent: isSessionCurrent));
     }
     return true;
   }
@@ -5883,7 +5910,8 @@ class NostrController {
       Map<String, dynamic> request,
       ({String nym, String pubkey}) sender,
       String storageKey,
-      AnonLane lane) async {
+      AnonLane lane,
+      {bool Function()? isCurrent}) async {
     final sends = <Future<void>>[];
     Future<void> publish(NostrEvent e) {
       final hook = botReplyPublishForTest;
@@ -5898,7 +5926,10 @@ class NostrController {
     final outcome = await _botChannelExchange({
       ...request,
       'senderNym': anonNymbotSenderNym(sender.nym, sender.pubkey),
-    }, storageKey, run, open: _anonBotChannelLines, publish: publish);
+    }, storageKey, run,
+        open: _anonBotChannelLines,
+        publish: publish,
+        isCurrent: isCurrent);
     _botChannelRunEnd(run);
     try {
       for (var i = 0; i < 4 && sends.isNotEmpty; i++) {
@@ -5957,18 +5988,20 @@ class NostrController {
   }
 
   Future<({String nym, String pubkey})?> _sendChannelPseudonymous(
-      String content, AnonLane lane) async {
+      String content, AnonLane lane,
+      {ChatView? viewOverride,
+      String? threadRootOverride,
+      bool Function()? isCurrent}) async {
+    if (isCurrent != null && !isCurrent()) return null;
     final appState = _ref.read(appStateProvider.notifier);
     final state = _ref.read(appStateProvider);
     final service = _service;
-    final view = state.view;
+    final view = viewOverride ?? state.view;
     _markDirty(view.storageKey);
 
-    String? threadRoot;
-    final at = _ref.read(activeThreadProvider);
-    if (at != null && at.view == view && appThreadsEnabled) {
-      threadRoot = at.rootId;
-    }
+    final threadRoot = viewOverride != null
+        ? threadRootOverride
+        : _composerThreadRoot();
 
     final ephemeralSigner = LocalSigner(keys.generatePrivateKey());
     _noteOwnAnonKey(ephemeralSigner.pubkey);
@@ -5998,6 +6031,10 @@ class NostrController {
               threadRoot: threadRoot,
               buildOnly: true,
             );
+      if (isCurrent != null && !isCurrent()) {
+        if (echo != null) appState.markOptimisticFailed(echo.id);
+        return null;
+      }
       if (signed == null) {
         if (echo != null) appState.markOptimisticFailed(echo.id);
         return null;
@@ -6013,6 +6050,10 @@ class NostrController {
         _noteLocalEcho(signed.id);
       }
       if (publishHook == null) {
+        if (isCurrent != null && !isCurrent()) {
+          if (echo != null) appState.markOptimisticFailed(echo.id);
+          return null;
+        }
         final ok =
             await lane.publish(signed, geoRelays: _sendAsGeoRelays(signed));
         if (!ok.accepted) {
@@ -17580,6 +17621,43 @@ class NostrController {
     return threadBotReplyTarget(state, state.view.storageKey, rootId);
   }
 
+  _BotRouteContext _captureBotRouteContext() {
+    final view = _ref.read(appStateProvider).view;
+    final thread = _ref.read(activeThreadProvider);
+    final threadsEnabled = appThreadsEnabled;
+    return (
+      view: view,
+      viewEpoch: _ref.read(appStateProvider.notifier).conversationChanges.value,
+      sessionEpoch: _teardownEpoch,
+      service: _service,
+      pubkey: _identity?.pubkey,
+      threadEpoch: _activeThreadEpoch,
+      thread: thread,
+      threadsEnabled: threadsEnabled,
+      threadRoot: threadsEnabled && thread?.view == view ? thread!.rootId : null,
+      scope: aiConsentScope,
+    );
+  }
+
+  bool _botRouteContextIsCurrent(_BotRouteContext context) {
+    if (!_botRouteSessionIsCurrent(context)) return false;
+    return _ref.read(appStateProvider).view == context.view &&
+        _ref.read(appStateProvider.notifier).conversationChanges.value ==
+            context.viewEpoch &&
+        _identity?.pubkey == context.pubkey &&
+        _activeThreadEpoch == context.threadEpoch &&
+        _ref.read(activeThreadProvider) == context.thread &&
+        appThreadsEnabled == context.threadsEnabled;
+  }
+
+  bool _botRouteSessionIsCurrent(_BotRouteContext context) {
+    if (_suspended || _retired || _activeTeardowns > 0 || PanicWipe.inProgress) {
+      return false;
+    }
+    return _teardownEpoch == context.sessionEpoch &&
+        identical(_service, context.service);
+  }
+
   /// Every line not starting with `>`, joined and trimmed.
   static String _quoteBody(String text) =>
       text.split('\n').where((l) => !l.startsWith('>')).join('\n').trim();
@@ -17637,18 +17715,38 @@ class NostrController {
 
   /// Routes a channel message to Nymbot and publishes the worker-signed reply verbatim.
   Future<void> routeToBot(String rawText) async {
-    final state = _ref.read(appStateProvider);
-    final view = state.view;
+    final context = _captureBotRouteContext();
+    final view = context.view;
     if (view.kind != ViewKind.channel) {
       await _sendMessageContent(rawText);
       return;
     }
-    final request = await _botChannelRequest(rawText, _threadBotTarget());
-    if (request != null && !await AiConsent.instance.ensure()) {
+    final threadTarget = context.threadRoot == null
+        ? null
+        : threadBotReplyTarget(
+            _ref.read(appStateProvider), view.storageKey, context.threadRoot!);
+    bool isCurrent() => _botRouteContextIsCurrent(context);
+    final request = await _botChannelRequest(
+      rawText,
+      threadTarget,
+      viewOverride: view,
+      threadRootOverride: context.threadRoot,
+      isCurrent: isCurrent,
+    );
+    if (!isCurrent()) return;
+    if (request != null &&
+        !await AiConsent.instance
+            .ensure(isCurrent: isCurrent, scope: context.scope)) {
+      if (!isCurrent()) return;
       _emitSystemMessage(AiConsentStrings.offNotice);
       return;
     }
-    await _sendMessageContent(rawText);
+    if (!isCurrent()) return;
+    await _sendMessageContent(rawText,
+        viewOverride: view,
+        threadRoot: context.threadRoot,
+        noThread: true);
+    if (!_botRouteSessionIsCurrent(context)) return;
     if (request == null) return;
 
     final identity = _identity;
@@ -17661,8 +17759,10 @@ class NostrController {
       ...request,
       'senderNym': ?senderNym,
       'askerPubkey': ?identity?.pubkey,
-    }, storageKey, run);
+    }, storageKey, run,
+        isCurrent: () => _botRouteSessionIsCurrent(context));
     _botChannelRunEnd(run);
+    if (!_botRouteSessionIsCurrent(context)) return;
     if (!outcome.answered) _botChannelFailureNotice(outcome);
   }
 
@@ -17673,8 +17773,12 @@ class NostrController {
 
   Future<Map<String, dynamic>?> _botChannelRequest(
       String rawText, Message? threadTarget,
-      {bool anon = false, String? sendAsSelf}) async {
-    final view = _ref.read(appStateProvider).view;
+      {bool anon = false,
+      String? sendAsSelf,
+      ChatView? viewOverride,
+      String? threadRootOverride,
+      bool Function()? isCurrent}) async {
+    final view = viewOverride ?? _ref.read(appStateProvider).view;
     final body = _quoteBody(rawText);
     var content =
         canonicalizeCommandInput(body.isNotEmpty ? body : rawText.trim());
@@ -17690,7 +17794,9 @@ class NostrController {
       }
     }
 
-    final threadRoot = _composerThreadRoot();
+    final threadRoot = viewOverride != null
+        ? threadRootOverride
+        : _composerThreadRoot();
     final gameTokenRe = RegExp(r'\[gc:[A-Za-z0-9+/=]+\]');
     if (_quotedNymbotAuthor(rawText) != null && !content.startsWith('?')) {
       content = (gameTokenRe.hasMatch(rawText) ? '?guess ' : '?ask ') + content;
@@ -17728,6 +17834,7 @@ class NostrController {
       if (cmd == 'ask' && parsed.args.isNotEmpty) {
         final referenced = await _resolveReferencedChannels(parsed.args,
             fetch: !asOther && !anon, exactOnly: asOther);
+        if (isCurrent != null && !isCurrent()) return null;
         if (referenced.isNotEmpty) contextKeys = referenced;
       }
       final ctxState = _ref.read(appStateProvider);
@@ -17781,6 +17888,7 @@ class NostrController {
     _BotChannelRun run, {
     Stream<Map<String, dynamic>> Function(Map<String, dynamic> body)? open,
     Future<void> Function(NostrEvent event)? publish,
+    bool Function()? isCurrent,
   }) async {
     final service = _service;
     final reply = publish ?? (NostrEvent e) => _publishBotReply(e, service);
@@ -17802,9 +17910,17 @@ class NostrController {
         finish(const _BotChannelOutcome(status: 0, reason: 'timeout'));
     try {
       await AiConsent.instance.guard();
+      if (isCurrent != null && !isCurrent()) {
+        finish(const _BotChannelOutcome(status: 0, reason: 'lost'));
+        return await done.future;
+      }
       final source = open ?? (_api ??= ApiClient()).botChannelLines;
       sub = source({...body, 'stream': true}).listen(
         (line) {
+          if (isCurrent != null && !isCurrent()) {
+            finish(const _BotChannelOutcome(status: 0, reason: 'lost'));
+            return;
+          }
           final state = line['state'];
           final typing = line['typing'];
           if (typing is Map) {
@@ -17863,6 +17979,9 @@ class NostrController {
       finish(const _BotChannelOutcome(status: 0, reason: 'lost'));
     }
     final outcome = await done.future;
+    if (isCurrent != null && !isCurrent()) {
+      return const _BotChannelOutcome(status: 0, reason: 'lost');
+    }
     if (run.landed && outcome.event is! Map) {
       return const _BotChannelOutcome(status: 200, answered: true);
     }
@@ -18805,6 +18924,37 @@ class _BotChannelOutcome {
   final Object? event;
   final Object? typing;
   final bool answered;
+}
+
+typedef _BotRouteContext = ({
+  ChatView view,
+  int viewEpoch,
+  int sessionEpoch,
+  NostrService? service,
+  String? pubkey,
+  int threadEpoch,
+  ActiveThread? thread,
+  bool threadsEnabled,
+  String? threadRoot,
+  Object scope,
+});
+
+class _BotConsentScope {
+  const _BotConsentScope(this.owner, this.service, this.sessionEpoch);
+  final Object owner;
+  final NostrService? service;
+  final int sessionEpoch;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _BotConsentScope &&
+      identical(other.owner, owner) &&
+      identical(other.service, service) &&
+      other.sessionEpoch == sessionEpoch;
+
+  @override
+  int get hashCode =>
+      Object.hash(identityHashCode(owner), identityHashCode(service), sessionEpoch);
 }
 
 class _TrayPost {

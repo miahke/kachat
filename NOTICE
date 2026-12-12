@@ -91,4 +91,6 @@ Modified 2026-12-10: report and retry interrupted private-cache clearing, and pr
 
 Modified 2026-12-11: protect composer attachments and pending consent from conversation switches.
 
+Modified 2026-12-12: guard pending bot, anonymous and file-share actions against conversation and session changes.
+
 Rust dependency license texts are provided in third_party/rust-licenses/.
