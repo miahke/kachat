@@ -159,8 +159,21 @@ class _ComposerState extends ConsumerState<Composer>
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  bool _viewIsCurrent(int epoch, ChatView view) =>
-      mounted && _viewSwitches.value == epoch && _chatView() == view;
+  bool _viewIsCurrent(int epoch, ChatView view,
+      {NostrController? controller,
+      Object? identity,
+      Object? controllerScope,
+      int? threadEpoch}) {
+    if (!mounted || _viewSwitches.value != epoch || _chatView() != view) {
+      return false;
+    }
+    if (controller == null) return true;
+    return !controller.suspended &&
+        identical(ref.read(nostrControllerProvider), controller) &&
+        identical(controller.identity, identity) &&
+        controller.aiConsentScope == controllerScope &&
+        (threadEpoch == null || controller.activeThreadEpoch == threadEpoch);
+  }
 
   @visibleForTesting
   void debugAddAttachment(ComposerAttachment attachment) =>
@@ -175,6 +188,9 @@ class _ComposerState extends ConsumerState<Composer>
 
   @visibleForTesting
   Future<void> debugSend() => _send();
+
+  @visibleForTesting
+  Future<void> debugSendAnon() => _sendAnon();
 
   final _controller = EmojiSentinelController();
   final _focus = FocusNode();
@@ -1399,10 +1415,14 @@ class _ComposerState extends ConsumerState<Composer>
 
   Future<bool> _consentFor(String content,
       ({String author, String text, String fullText})? quote,
-      {bool Function()? isCurrent}) async {
+      {bool Function()? isCurrent, Object? scope}) async {
     final controller = ref.read(nostrControllerProvider);
     if (!controller.needsAiConsent(content)) return true;
-    if (await AiConsent.instance.ensure()) return true;
+    if (await AiConsent.instance.ensure(
+        isCurrent: isCurrent,
+        scope: isCurrent == null ? null : scope ?? controller.aiConsentScope)) {
+      return true;
+    }
     if (mounted && (isCurrent?.call() ?? true)) {
       _pendingQuote = quote;
       setState(() {});
@@ -1416,6 +1436,9 @@ class _ComposerState extends ConsumerState<Composer>
     final view = _chatView();
     final typed = _draftText();
     final controller = ref.read(nostrControllerProvider);
+    final identity = controller.identity;
+    final controllerScope = controller.aiConsentScope;
+    final threadEpoch = controller.activeThreadEpoch;
 
     // Edit mode routes the send to editMessage; an empty input cancels.
     final edit = _pendingEdit;
@@ -1457,10 +1480,19 @@ class _ComposerState extends ConsumerState<Composer>
     final quote = _pendingQuote;
     final content = _composeOutgoing(composed);
     if (!await _consentFor(content, quote,
-        isCurrent: () => _viewIsCurrent(epoch, view))) {
+        isCurrent: () => _viewIsCurrent(epoch, view,
+            controller: controller,
+            identity: identity,
+            controllerScope: controllerScope,
+            threadEpoch: threadEpoch),
+        scope: controllerScope)) {
       return;
     }
-    if (!_viewIsCurrent(epoch, view)) return;
+    if (!_viewIsCurrent(epoch, view,
+        controller: controller,
+        identity: identity,
+        controllerScope: controllerScope,
+        threadEpoch: threadEpoch)) return;
 
     // `?`/@Nymbot interception and `/` commands are handled inside sendCurrent.
     controller.sendCurrent(content);
@@ -1537,6 +1569,18 @@ class _ComposerState extends ConsumerState<Composer>
   }
 
   Future<void> _sendAnon() async {
+    final epoch = _viewSwitches.value;
+    final view = _chatView();
+    final controller = ref.read(nostrControllerProvider);
+    final identity = controller.identity;
+    final controllerScope = controller.aiConsentScope;
+    final threadEpoch = controller.activeThreadEpoch;
+    bool current() => _viewIsCurrent(epoch, view,
+        controller: controller,
+        identity: identity,
+        controllerScope: controllerScope,
+        threadEpoch: threadEpoch);
+    if (!current()) return;
     if (!_anonEligible) return;
     final typed = _draftText();
     if (hasPendingUploads) {
@@ -1546,7 +1590,6 @@ class _ComposerState extends ConsumerState<Composer>
     }
     final urls = attachmentUrls;
     if (typed.trim().isEmpty && urls.isEmpty && _pendingQuote == null) return;
-    final controller = ref.read(nostrControllerProvider);
     var composed = typed;
     if (urls.isNotEmpty) {
       final needsSpace = composed.isNotEmpty && !composed.endsWith(' ');
@@ -1554,10 +1597,11 @@ class _ComposerState extends ConsumerState<Composer>
     }
     final quote = _pendingQuote;
     final content = _composeOutgoing(composed);
-    if (!await _consentFor(content, quote)) return;
-    if (!mounted) return;
+    if (!await _consentFor(content, quote,
+        isCurrent: current, scope: controllerScope)) return;
+    if (!current()) return;
     unawaited(controller.sendCurrentPseudonymous(content).then((sent) {
-      if (!sent) return;
+      if (!sent || !current()) return;
       Haptics.light();
       showToast(tr(ComposerStrings.sentAnon));
     }));
@@ -1679,7 +1723,13 @@ class _ComposerState extends ConsumerState<Composer>
   Future<void> _uploadAttachment(ComposerAttachment a) async {
     final epoch = _viewSwitches.value;
     final view = _chatView();
-    bool current() => _viewIsCurrent(epoch, view) &&
+    final controller = ref.read(nostrControllerProvider);
+    final identity = controller.identity;
+    final controllerScope = controller.aiConsentScope;
+    bool current() => _viewIsCurrent(epoch, view,
+        controller: controller,
+        identity: identity,
+        controllerScope: controllerScope) &&
         !_uploadCancelled && _attachments.contains(a);
     if (!current()) return;
     final bytes = a.bytes;
@@ -1702,9 +1752,8 @@ class _ComposerState extends ConsumerState<Composer>
       if (!current()) return;
       variant = prepared.variant;
       if (mounted) setState(() {});
-      url = await ref
-          .read(nostrControllerProvider)
-          .uploadImage(prepared.bytes, contentType: prepared.type);
+      url = await controller.uploadImage(prepared.bytes,
+          contentType: prepared.type);
     } catch (e) {
       url = null;
       a.error = e.toString();
@@ -1758,7 +1807,13 @@ class _ComposerState extends ConsumerState<Composer>
   Future<void> _pickAndUploadImage({List<XFile>? preselected}) async {
     final epoch = _viewSwitches.value;
     final initialView = _chatView();
-    bool current() => _viewIsCurrent(epoch, initialView);
+    final controller = ref.read(nostrControllerProvider);
+    final identity = controller.identity;
+    final controllerScope = controller.aiConsentScope;
+    bool current() => _viewIsCurrent(epoch, initialView,
+        controller: controller,
+        identity: identity,
+        controllerScope: controllerScope);
     List<XFile> picked;
     if (preselected != null) {
       picked = preselected;
@@ -1843,13 +1898,32 @@ class _ComposerState extends ConsumerState<Composer>
   }
 
 
-  Future<void> _pickAndShareFile() async {
+  @visibleForTesting
+  Future<void> debugPickAndShareFile(
+          Future<FilePickerResult?> Function() picker) =>
+      _pickAndShareFile(picker: picker);
+
+  Future<void> _pickAndShareFile(
+      {Future<FilePickerResult?> Function()? picker}) async {
+    final epoch = _viewSwitches.value;
+    final initialView = _chatView();
+    final controller = ref.read(nostrControllerProvider);
+    final identity = controller.identity;
+    final controllerScope = controller.aiConsentScope;
+    final threadEpoch = controller.activeThreadEpoch;
+    bool current() => _viewIsCurrent(epoch, initialView,
+        controller: controller,
+        identity: identity,
+        controllerScope: controllerScope,
+        threadEpoch: threadEpoch);
+    if (!current()) return;
     FilePickerResult? result;
     try {
-      result = await FilePicker.pickFiles(withData: true);
+      result = await (picker ?? () => FilePicker.pickFiles(withData: true))();
     } catch (_) {
       return;
     }
+    if (!current()) return;
     if (result == null || result.files.isEmpty) return;
     final file = result.files.first;
     final bytes = file.bytes;
@@ -1859,23 +1933,24 @@ class _ComposerState extends ConsumerState<Composer>
     }
     // Mesh view sends the file directly over the mesh.
     final meshBridge = ref.read(meshControllerProvider.notifier).bridge;
-    final view = ref.read(appStateProvider).view;
+    final view = initialView;
     if (meshBridge != null && meshBridge.shouldSendOverMesh(view)) {
       final ok = meshSizeCheck(bytes.length).ok &&
           await meshBridge.sendFileFromComposer(
               view, file.name, _guessImageMime(file.name), bytes);
-      if (!ok) {
+      if (current() && !ok) {
         _onSystemMessage(tr(MediaNoteReasons.meshTooLarge,
             {'size': formatBytes(bytes.length)}));
       }
       return;
     }
-    await ref.read(nostrControllerProvider).shareP2PFile(
+    if (!current()) return;
+    await controller.shareP2PFile(
           bytes: bytes,
           name: file.name,
           type: _guessImageMime(file.name),
         );
-    if (mounted) _onSystemMessage(tr('File offered for P2P download.'));
+    if (current()) _onSystemMessage(tr('File offered for P2P download.'));
   }
 
   static String _guessImageMime(String name) {

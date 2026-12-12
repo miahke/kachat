@@ -186,6 +186,7 @@ class AiConsent extends ChangeNotifier {
   Future<bool?> Function()? prompter;
 
   Future<bool?>? _asking;
+  final Map<Object, Future<bool?>> _scopedAskings = <Object, Future<bool?>>{};
 
   bool assumeAllowed = false;
 
@@ -207,9 +208,11 @@ class AiConsent extends ChangeNotifier {
     return await decision() == AiConsentDecision.allowed;
   }
 
-  Future<void> set(bool allow) async {
+  Future<void> set(bool allow, {bool Function()? isCurrent}) async {
     final prefs = await SharedPreferences.getInstance();
+    if (isCurrent != null && !isCurrent()) return;
     await prefs.setString(storageKey, allow ? 'allowed' : 'declined');
+    if (isCurrent != null && !isCurrent()) return;
     if (allow &&
         identical(this, instance) &&
         prefs.getString(translation.storageKey) == null) {
@@ -219,20 +222,35 @@ class AiConsent extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<bool> ensure() async {
+  Future<bool> ensure({bool Function()? isCurrent, Object? scope}) async {
     final d = await decision();
+    if (isCurrent != null && !isCurrent()) return false;
     if (d == AiConsentDecision.allowed) return true;
     final ask = prompter;
     if (ask == null) return false;
-    final pending = _asking ??= ask();
+    final Future<bool?> pending;
+    if (scope == null) {
+      pending = _asking ??= ask();
+    } else {
+      pending = _scopedAskings[scope] ??= ask();
+    }
     bool? answer;
     try {
       answer = await pending;
     } finally {
-      if (identical(_asking, pending)) _asking = null;
+      if (scope == null) {
+        if (identical(_asking, pending)) _asking = null;
+      } else if (identical(_scopedAskings[scope], pending)) {
+        _scopedAskings.remove(scope);
+      }
     }
-    if (answer == null) return false;
-    if (await decision() != AiConsentDecision.allowed) await set(answer);
+    if (answer == null || (isCurrent != null && !isCurrent())) return false;
+    final currentDecision = await decision();
+    if (isCurrent != null && !isCurrent()) return false;
+    if (currentDecision != AiConsentDecision.allowed) {
+      await set(answer, isCurrent: isCurrent);
+      if (isCurrent != null && !isCurrent()) return false;
+    }
     return answer;
   }
 
