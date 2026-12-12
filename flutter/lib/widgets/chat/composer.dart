@@ -1492,7 +1492,9 @@ class _ComposerState extends ConsumerState<Composer>
         controller: controller,
         identity: identity,
         controllerScope: controllerScope,
-        threadEpoch: threadEpoch)) return;
+        threadEpoch: threadEpoch)) {
+      return;
+    }
 
     // `?`/@Nymbot interception and `/` commands are handled inside sendCurrent.
     controller.sendCurrent(content);
@@ -1598,7 +1600,9 @@ class _ComposerState extends ConsumerState<Composer>
     final quote = _pendingQuote;
     final content = _composeOutgoing(composed);
     if (!await _consentFor(content, quote,
-        isCurrent: current, scope: controllerScope)) return;
+        isCurrent: current, scope: controllerScope)) {
+      return;
+    }
     if (!current()) return;
     unawaited(controller.sendCurrentPseudonymous(content).then((sent) {
       if (!sent || !current()) return;
