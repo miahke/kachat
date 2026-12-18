@@ -1,4 +1,4 @@
-import '../qwdtt/routed_media.dart';
+import '../network/routed_media.dart';
 import 'dart:async';
 
 import 'package:audioplayers/audioplayers.dart';

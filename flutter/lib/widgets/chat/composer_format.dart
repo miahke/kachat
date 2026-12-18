@@ -1,4 +1,4 @@
-import '../../features/qwdtt/routed_media.dart';
+import '../../features/network/routed_media.dart';
 // Composer formatting toolbar and attachment previews; the sent draft stays plain markdown.
 
 import 'dart:typed_data';

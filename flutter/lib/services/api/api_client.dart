@@ -13,7 +13,7 @@ import '../../core/crypto/keys.dart' show bytesToHex, randomBytes;
 import '../../core/crypto/schnorr.dart' as schnorr;
 import '../../core/crypto/pow.dart';
 import '../../models/nostr_event.dart';
-import '../../features/qwdtt/qwdtt_controller.dart' show MediaRouteSession;
+import '../../features/network/network_controller.dart' show MediaRouteSession;
 import '../nostr/event_signer.dart';
 import '../relay/relay_stats.dart';
 import 'api_config.dart';
@@ -1072,6 +1072,9 @@ class ApiClient {
           contentType != null ? {'Content-Type': contentType} : null,
         ));
     if (_baseUrl.isEmpty) return direct();
+    // Replaying a non-idempotent POST against the upstream target could repeat a
+    // side effect and expose the caller's address. Only GET may fall back.
+    final safeFallback = method == 'GET';
     final http.Response res;
     try {
       res = await run(
@@ -1079,11 +1082,11 @@ class ApiClient {
         _headers({'Content-Type': ?contentType}),
       );
     } catch (e) {
-      if (proxyUnreachable(e)) return direct();
+      if (safeFallback && proxyUnreachable(e)) return direct();
       rethrow;
     }
     _trackApiData('json', sent: _bodyLen(body), recv: _bodyLen(res.bodyBytes));
-    if (proxyUnreachable(res)) return direct();
+    if (safeFallback && proxyUnreachable(res)) return direct();
     return _utf8Response(res);
   }
 

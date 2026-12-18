@@ -1,7 +1,7 @@
 name: nym_bar
 description: "Experience the future of decentralized communication with Nymchat, a sleek and secure shell app that wraps around our powerful PWA, delivering instant notifications and seamless external browsing for an uncompromised user experience."
 publish_to: "none"
-version: 3.75.545-kachat.16+894
+version: 3.75.545-kachat.17+895
 
 environment:
   sdk: ^3.13.0
@@ -176,6 +176,6 @@ flutter_launcher_icons:
   image_path: assets/images/kachat-icon.png
   remove_alpha_ios: true
   adaptive_icon_foreground: assets/images/kachat-foreground.png
-  adaptive_icon_background: "#020704"
+  adaptive_icon_background: "#d9f4df"
   adaptive_icon_foreground_inset: 8
   adaptive_icon_monochrome: assets/images/kachat-monochrome.png

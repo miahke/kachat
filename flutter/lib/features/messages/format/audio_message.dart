@@ -1,4 +1,4 @@
-import '../../qwdtt/routed_media.dart';
+import '../../network/routed_media.dart';
 // Inline audio player; nothing is fetched until the first tap, and a load failure falls back to download.
 
 import 'package:audioplayers/audioplayers.dart';

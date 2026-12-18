@@ -15,7 +15,7 @@ import '../../features/composer/composer_model.dart';
 import '../../features/duo/duo_rail.dart';
 import '../../features/network/network_settings_page.dart';
 import '../../features/notifications/notifications_panel.dart';
-import '../../features/qwdtt/qwdtt_controller.dart';
+import '../../features/network/network_controller.dart';
 import '../../features/shortcuts/shortcuts.dart';
 import '../../features/group_tools/group_tools_ui.dart';
 import '../../features/calls/call_history_providers.dart';
@@ -1505,7 +1505,7 @@ class _MeshStatusIndicator extends ConsumerWidget {
   }
 }
 
-/// Compact actual-route indicator; the source of truth is [QwdttController]'s
+/// Compact actual-route indicator; the source of truth is [NetworkController]'s
 /// native snapshot — deliberately independent of `AppState.proxyMode`, which
 /// only describes the relay-pool transport. Renders nothing where the native
 /// routing stack is absent.
@@ -1517,7 +1517,7 @@ class _RouteStatusIndicator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final q = QwdttController.instance;
+    final q = NetworkController.instance;
     if (!q.supported) return const SizedBox.shrink();
     return ListenableBuilder(
       listenable: q,
@@ -1541,7 +1541,6 @@ class _RouteStatusIndicator extends StatelessWidget {
         }
         final routeLabel = switch (q.reportedRoute) {
           'TOR' => 'Tor',
-          'VK' => 'qWDTT',
           'PROXY' => tr('Proxy'),
           'DIRECT' => tr('Direct'),
           _ => tr('Blocked'),

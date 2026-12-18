@@ -86,7 +86,7 @@ import '../features/send_as/anon_lane.dart';
 import '../features/presence/nyms_online.dart';
 import '../features/send_as/send_as_service.dart';
 import '../features/send_as/send_as_transport.dart';
-import '../features/qwdtt/qwdtt_controller.dart';
+import '../features/network/network_controller.dart';
 import '../features/settings/settings_helpers.dart' show LandingChannel;
 import '../services/filter/content_filter.dart';
 import '../services/filter/filter_packs.dart';
@@ -17207,7 +17207,7 @@ class NostrController {
     final authHeader = blossomAuthHeader(
         hashHex, DateTime.now().millisecondsSinceEpoch ~/ 1000);
 
-    final routing = QwdttController.instance;
+    final routing = NetworkController.instance;
     final session = routing.supported ? routing.beginMediaSession() : null;
     if (routing.supported && session == null) {
       lastUploadFailure = 'Network route unavailable';

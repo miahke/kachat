@@ -3,9 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nym_bar/features/qwdtt/routing_gateway.dart';
+import 'package:nym_bar/features/network/routing_gateway.dart';
 
-import '../qwdtt/routing_gateway_test.dart' show SocketBytes;
+import 'routing_gateway_test.dart' show SocketBytes;
 
 void main() {
   test('HTTPS proxy starts TLS and never downgrades to a plain HTTP server', () async {
@@ -42,7 +42,7 @@ void main() {
           .bind(socket)
           .join()
           .timeout(const Duration(seconds: 5)),
-      isEmpty,
+      startsWith('HTTP/1.1 502'),
     );
     expect(
       await firstByte.future,
@@ -170,8 +170,56 @@ void main() {
           .bind(socket)
           .join()
           .timeout(const Duration(seconds: 3)),
-      isNot(contains('200 Connection')),
+      startsWith('HTTP/1.1 502'),
     );
     expect(gateway.mode, GatewayMode.socks);
+  });
+  test('HTTP proxy accepts any 2xx CONNECT status', () async {
+    final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(server.close);
+    server.listen((socket) async {
+      final r = SocketBytes(socket);
+      try {
+        await r.header();
+        socket.write('HTTP/1.1 201 Created\r\n\r\n');
+        await socket.flush();
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      } finally {
+        socket.destroy();
+        await r.cancel();
+      }
+    });
+    final gateway = await RoutingGateway.start();
+    addTearDown(gateway.dispose);
+    gateway.useSocks(
+      SocksTarget(server.port, '', '', type: 'HTTP', host: '127.0.0.1'),
+    );
+    final socket = await Socket.connect('127.0.0.1', gateway.port);
+    final r = SocketBytes(socket);
+    addTearDown(() async {
+      socket.destroy();
+      await r.cancel();
+    });
+    socket.write(
+      'CONNECT dest.example.invalid:443 HTTP/1.1\r\n'
+      'Proxy-Authorization: ${gateway.authorization}\r\n\r\n',
+    );
+    await socket.flush();
+    expect(await r.header(), startsWith('HTTP/1.1 200'));
+  });
+  test('proxy target rejects malformed hosts', () {
+    for (final host in [
+      '...',
+      'a..b',
+      '-bad.example',
+      'bad-.example',
+      'a:b:c',
+    ]) {
+      expect(
+        () => SocksTarget(1080, '', '', host: host),
+        throwsArgumentError,
+        reason: host,
+      );
+    }
   });
 }

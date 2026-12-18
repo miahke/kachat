@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nym_bar/features/network/proxy_page.dart';
-import 'package:nym_bar/features/qwdtt/qwdtt_controller.dart';
+import 'package:nym_bar/features/network/network_controller.dart';
 
-class _ProxyFake extends QwdttController {
+class _ProxyFake extends NetworkController {
   final calls = <String>[];
 
   @override

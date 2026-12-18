@@ -32,12 +32,38 @@ void main() {
     expect(ProxyProfile.parse('[::1]:1080').host, '::1');
     expect(ProxyProfile.parse('proxy.example:1080').username, isEmpty);
   });
+  test('host validation rejects malformed names and control syntax', () {
+    for (final host in [
+      '...',
+      'a..b.example',
+      '-bad.example',
+      'bad-.example',
+      'proxy example',
+      'proxy.example/path',
+    ]) {
+      expect(
+        () => ProxyProfile.parse('socks5://$host:1080'),
+        throwsFormatException,
+        reason: host,
+      );
+    }
+    expect(
+      ProxyProfile.parse('socks5://proxy_host.example:1080').host,
+      'proxy_host.example',
+    );
+    expect(ProxyProfile.parse('socks5://192.0.2.10:1080').host, '192.0.2.10');
+    expect(
+      ProxyProfile.parse('socks5://[2001:db8::1]:1080').host,
+      '2001:db8::1',
+    );
+  });
   test('unsupported transports and malformed links are explicit errors', () {
     for (final text in [
       'tg://proxy?server=proxy.example&port=443&secret=synthetic',
       'https://t.me/proxy?server=proxy.example&port=443&secret=synthetic',
       'ss://synthetic@proxy.example:443',
       'http://proxy.example/path',
+      'http://proxy.example:8080/#fragment',
       'socks5://proxy.example:0',
       'socks5://proxy.example:70000',
       'socks5://u:%0d%0a@proxy.example:1080',

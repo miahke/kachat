@@ -84,11 +84,11 @@ android {
         }
     }
     
-    // qWDTT is an embedded PIE executable and must be extracted to nativeLibraryDir.
+    // Tor's lyrebird executable must be extracted to nativeLibraryDir to run.
     packaging {
         jniLibs {
             useLegacyPackaging = true
-            keepDebugSymbols += ["**/libbitchat_vk.so", "**/libbitchat_pt.so", "**/libarti_android.so"]
+            keepDebugSymbols += ["**/libbitchat_pt.so", "**/libarti_android.so"]
         }
     }
 }
@@ -108,10 +108,7 @@ dependencies {
     androidTestImplementation 'androidx.test.ext:junit:1.3.0'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2'
-    implementation 'com.github.mwiede:jsch:2.28.8'
-    implementation 'org.bouncycastle:bcprov-jdk18on:1.85'
     implementation 'com.google.code.gson:gson:2.13.2'
-    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
     // Enable Java 8+ API desugaring across app and transitive dependencies
     // This satisfies AAR metadata requirements from flutter_local_notifications

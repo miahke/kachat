@@ -94,3 +94,5 @@ Modified 2026-12-11: protect composer attachments and pending consent from conve
 Modified 2026-12-12: guard pending bot, anonymous and file-share actions against conversation and session changes.
 
 Rust dependency license texts are provided in third_party/rust-licenses/.
+
+Modified 2026-12-18: removed qWDTT/VK transport, profiles, administration and deployer code and server components; Tor and external proxy support are retained.

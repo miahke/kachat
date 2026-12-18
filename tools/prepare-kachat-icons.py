@@ -9,7 +9,7 @@ source=root/'flutter/assets/branding/kachat-photo-symbols.svg'
 images=root/'flutter/assets/images';res=root/'flutter/android/app/src/main/res'
 text=source.read_text()
 # Remove the single solid background, retaining every original glyph and its position.
-transparent=re.sub(r'<rect\b[^>]*\bfill="#020704"[^>]*/>', '',text,count=1)
+transparent=re.sub(r'<rect\b[^>]*\bfill="#d9f4df"[^>]*/>', '',text,count=1)
 assert transparent!=text
 with tempfile.TemporaryDirectory() as tmp:
  p=Path(tmp);(p/'foreground.svg').write_text(transparent)
@@ -48,7 +48,7 @@ out=parser.parse_args().preview_dir
 out.mkdir(parents=True,exist_ok=True)
 sheet=Image.new('RGB',(1420,640),'#101512');draw=ImageDraw.Draw(sheet)
 font=ImageFont.truetype('/usr/share/fonts/noto/NotoSans-Regular.ttf',23)
-variants=[('Обычная иконка',foreground,'#020704',None),('Пример светлой темы',mono,'#dce7cf','#334c28'),('Пример тёмной темы',mono,'#263b50','#b8d8f9')]
+variants=[('Обычная иконка',foreground,'#d9f4df',None),('Пример светлой темы',mono,'#dce7cf','#334c28'),('Пример тёмной темы',mono,'#263b50','#b8d8f9')]
 for x,(label,layer,bg,fg) in zip([30,500,970],variants):
  icon=preview(layer,bg,fg).resize((420,420),Image.Resampling.LANCZOS)
  sheet.paste(icon,(x,90),icon);draw.text((x+12,535),label,font=font,fill='#d4e2d7')

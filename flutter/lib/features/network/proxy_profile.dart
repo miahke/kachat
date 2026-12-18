@@ -1,5 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import 'dart:convert';
+import 'dart:io';
+
+/// Accepts literal IPv4/IPv6 addresses and ordinary DNS hostnames, rejecting
+/// empty labels, malformed colons and control/whitespace characters.
+bool isValidProxyHost(String host) {
+  if (host.isEmpty || host.length > 253) return false;
+  if (InternetAddress.tryParse(host) != null) return true;
+  final labels = host.split('.');
+  final label = RegExp(r'^[A-Za-z0-9_](?:[A-Za-z0-9_-]*[A-Za-z0-9_])?$');
+  return labels.every(
+    (part) => part.isNotEmpty && part.length <= 63 && label.hasMatch(part),
+  );
+}
 
 /// A single explicitly imported proxy; importing never fetches a remote URL.
 class ProxyProfile {
@@ -95,7 +108,9 @@ class ProxyProfile {
           : type == 'HTTPS'
           ? 443
           : 1080;
-      if ((uri.path.isNotEmpty && uri.path != '/') || uri.hasQuery) {
+      if ((uri.path.isNotEmpty && uri.path != '/') ||
+          uri.hasQuery ||
+          uri.hasFragment) {
         throw const FormatException(
           'Ожидается адрес прокси, а не веб-страница или подписка.',
         );
@@ -123,7 +138,7 @@ class ProxyProfile {
     }
     if (host.isEmpty ||
         host.length > 253 ||
-        !RegExp(r'^[A-Za-z0-9.:%_-]+$').hasMatch(host) ||
+        !isValidProxyHost(host) ||
         port == null ||
         port < 1 ||
         port > 65535 ||

@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nym_bar/features/qwdtt/qwdtt_controller.dart';
+import 'package:nym_bar/features/network/network_controller.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -20,7 +20,10 @@ void main() {
       return snapshot;
     });
     final original = HttpOverrides.current;
-    final controller = QwdttController(channel: channel, supported: () => true);
+    final controller = NetworkController(
+      channel: channel,
+      supported: () => true,
+    );
     addTearDown(() {
       controller.dispose();
       HttpOverrides.global = original;
@@ -57,7 +60,10 @@ void main() {
       return {'selected': route == 'TOR', 'route': route, 'state': 'STARTING'};
     });
     final original = HttpOverrides.current;
-    final controller = QwdttController(channel: channel, supported: () => true);
+    final controller = NetworkController(
+      channel: channel,
+      supported: () => true,
+    );
     addTearDown(() {
       controller.dispose();
       HttpOverrides.global = original;

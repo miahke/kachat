@@ -1,5 +1,5 @@
 import 'features/i18n/ui_controls_localization.dart';
-import 'features/qwdtt/qwdtt_controller.dart';
+import 'features/network/network_controller.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -30,7 +30,7 @@ Future<void> main() async {
   // Catch otherwise-fatal async errors (e.g. offline WebSocket DNS failures) so they don't kill the app.
   await runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
-    await QwdttController.instance.initialize();
+    await NetworkController.instance.initialize();
     final session = await bootAccountSession();
 
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -48,7 +48,7 @@ Future<void> main() async {
 Future<void> backgroundRefreshMain() async {
   _installErrorReporting();
   DartPluginRegistrant.ensureInitialized();
-  await QwdttController.instance.initialize();
+  await NetworkController.instance.initialize();
   final clock = Stopwatch()..start();
   await runZonedGuarded(() async {
     ProviderContainer? container;
@@ -76,7 +76,7 @@ Future<void> backgroundRefreshMain() async {
 Future<void> ringMain() async {
   _installErrorReporting();
   DartPluginRegistrant.ensureInitialized();
-  await QwdttController.instance.initialize();
+  await NetworkController.instance.initialize();
   await runZonedGuarded(() async {
     ProviderContainer? container;
     try {

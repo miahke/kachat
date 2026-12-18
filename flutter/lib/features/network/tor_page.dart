@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../qwdtt/qwdtt_controller.dart';
+import '../network/network_controller.dart';
 
 class TorPage extends StatefulWidget {
   const TorPage({super.key, required this.controller});
-  final QwdttController controller;
+  final NetworkController controller;
   @override
   State<TorPage> createState() => _TorPageState();
 }
@@ -24,7 +24,7 @@ class _TorPageState extends State<TorPage> {
   String? localError;
   bool loading = false;
   bool loaded = false;
-  QwdttController get c => widget.controller;
+  NetworkController get c => widget.controller;
   static const modes = {
     'WEBTUNNEL': 'WebTunnel',
     'OBFS4': 'obfs4',

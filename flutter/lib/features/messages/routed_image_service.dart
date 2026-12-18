@@ -6,7 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 
 import '../../services/api/api_config.dart';
-import '../qwdtt/qwdtt_controller.dart';
+import '../network/network_controller.dart';
 
 Uri? directImageTarget(String url) {
   final proxy = Uri.tryParse(url);
@@ -36,10 +36,10 @@ bool _https(Uri? uri) =>
 
 /// A request-scoped route lease prevents cache misses from crossing route changes.
 class RoutedImageFileService extends FileService {
-  RoutedImageFileService({QwdttController? controller, this.headersFor})
-    : _controller = controller ?? QwdttController.instance;
+  RoutedImageFileService({NetworkController? controller, this.headersFor})
+    : _controller = controller ?? NetworkController.instance;
   static const maximumBytes = 20 * 1024 * 1024;
-  final QwdttController _controller;
+  final NetworkController _controller;
   final Map<String, String> Function(String)? headersFor;
   final HttpFileService _fallback = HttpFileService();
 

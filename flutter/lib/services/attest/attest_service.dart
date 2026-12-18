@@ -1,4 +1,4 @@
-import '../../features/qwdtt/qwdtt_controller.dart';
+import '../../features/network/network_controller.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
@@ -312,7 +312,7 @@ class AttestService {
 
   /// Platform proof over [challenge], or null when the device cannot attest; never falls back to a weaker claim.
   Future<Map<String, dynamic>?> _platformProof(String challenge) async {
-    if (!QwdttController.instance.nativeNetworkAllowed) {
+    if (!NetworkController.instance.nativeNetworkAllowed) {
       lastPlatformRefusal = 'native attestation unavailable through the selected protected route';
       return null;
     }

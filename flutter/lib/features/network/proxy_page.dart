@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import 'package:flutter/material.dart';
 
-import '../qwdtt/qwdtt_controller.dart';
+import '../network/network_controller.dart';
 import 'proxy_profile.dart';
 
 class ProxyPage extends StatefulWidget {
   const ProxyPage({super.key, this.controller});
-  final QwdttController? controller;
+  final NetworkController? controller;
   @override
   State<ProxyPage> createState() => _ProxyPageState();
 }
 
 class _ProxyPageState extends State<ProxyPage> {
-  QwdttController get c => widget.controller ?? QwdttController.instance;
+  NetworkController get c => widget.controller ?? NetworkController.instance;
   final link = TextEditingController(),
       host = TextEditingController(),
       port = TextEditingController(text: '1080'),
@@ -21,6 +21,8 @@ class _ProxyPageState extends State<ProxyPage> {
   String type = 'SOCKS5';
   String? error;
   bool _edited = false;
+  bool _loading = true;
+  bool _loadFailed = false;
   @override
   void initState() {
     super.initState();
@@ -28,19 +30,35 @@ class _ProxyPageState extends State<ProxyPage> {
   }
 
   Future<void> _load() async {
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _loadFailed = false;
+        error = null;
+      });
+    }
     try {
       final saved = await c.proxySettings();
-      if (!mounted || _edited || saved.isEmpty) return;
-      setState(() {
-        type = saved['type'] as String;
-        host.text = saved['host'] as String;
-        port.text = '${saved['port']}';
-        user.text = saved['username'] as String;
-        password.text = saved['password'] as String;
-      });
+      if (!mounted) return;
+      if (!_edited && saved.isNotEmpty) {
+        setState(() {
+          type = saved['type'] as String;
+          host.text = saved['host'] as String;
+          port.text = '${saved['port']}';
+          user.text = saved['username'] as String;
+          password.text = saved['password'] as String;
+          _loading = false;
+        });
+      } else {
+        setState(() => _loading = false);
+      }
     } catch (_) {
       if (mounted) {
-        setState(() => error = 'Не удалось прочитать настройки прокси.');
+        setState(() {
+          _loading = false;
+          _loadFailed = true;
+          error = 'Не удалось прочитать настройки прокси.';
+        });
       }
     }
   }
@@ -66,14 +84,20 @@ class _ProxyPageState extends State<ProxyPage> {
   }
 
   Future<void> _connect() async {
+    final rawUser = user.text;
+    final rawPassword = password.text;
+    if (rawUser.isEmpty && rawPassword.isNotEmpty) {
+      setState(() => error = 'Укажите логин вместе с паролем.');
+      return;
+    }
     try {
       final address = host.text.trim();
       final authority = address.contains(':') && !address.startsWith('[')
           ? '[$address]'
           : address;
-      final auth = user.text.isEmpty
+      final auth = rawUser.isEmpty && rawPassword.isEmpty
           ? ''
-          : '${Uri.encodeComponent(user.text)}:${Uri.encodeComponent(password.text)}@';
+          : '${Uri.encodeComponent(rawUser)}:${Uri.encodeComponent(rawPassword)}@';
       final profile = ProxyProfile.parse(
         '${type.toLowerCase()}://$auth$authority:${port.text.trim()}',
       );
@@ -106,6 +130,14 @@ class _ProxyPageState extends State<ProxyPage> {
           const Text(
             'Вставьте ссылку SOCKS5, HTTP/HTTPS или Telegram SOCKS. Импорт заполняет поля и не включает прокси без нажатия «Подключить».',
           ),
+          if (_loading) const LinearProgressIndicator(),
+          if (_loadFailed)
+            OutlinedButton.icon(
+              key: const Key('proxy-retry-load'),
+              onPressed: c.busy ? null : _load,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Повторить загрузку настроек'),
+            ),
           TextField(
             controller: link,
             obscureText: true,
@@ -118,7 +150,7 @@ class _ProxyPageState extends State<ProxyPage> {
             onChanged: (_) => _edited = true,
           ),
           OutlinedButton.icon(
-            onPressed: c.busy ? null : _import,
+            onPressed: c.busy || _loading || _loadFailed ? null : _import,
             icon: const Icon(Icons.download),
             label: const Text('Импортировать ссылку'),
           ),
@@ -161,7 +193,7 @@ class _ProxyPageState extends State<ProxyPage> {
           ),
           const SizedBox(height: 16),
           FilledButton.icon(
-            onPressed: c.busy ? null : _connect,
+            onPressed: c.busy || _loading || _loadFailed ? null : _connect,
             icon: const Icon(Icons.link),
             label: const Text('Подключить и проверить HTTPS'),
           ),

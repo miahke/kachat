@@ -1,4 +1,4 @@
-import '../../qwdtt/routed_media.dart';
+import '../../network/routed_media.dart';
 // Inline video that initializes on first tap and falls back to opening the URL externally if every source fails.
 
 import 'package:flutter/material.dart';

@@ -1,4 +1,4 @@
-import '../qwdtt/qwdtt_controller.dart';
+import '../network/network_controller.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -46,7 +46,7 @@ class _P2PConnection {
 
 /// Direct WebRTC data-channel file sharing; the PWA's optional WebTorrent route is intentionally not ported.
 class P2PService extends ChangeNotifier {
-  P2PService(this._transport) { QwdttController.instance.registerNativeGuard(_closeForQwdtt); }
+  P2PService(this._transport) { NetworkController.instance.registerNativeGuard(_closeForProtectedRoute); }
 
   @visibleForTesting
   static Future<RTCPeerConnection> Function(Map<String, dynamic> config)?
@@ -92,7 +92,7 @@ class P2PService extends ChangeNotifier {
 
   @override
   void dispose() {
-    QwdttController.instance.unregisterNativeGuard(_closeForQwdtt);
+    NetworkController.instance.unregisterNativeGuard(_closeForProtectedRoute);
     _unsub?.call();
     for (final c in _connections.values) {
       c.connectTimeout?.cancel();
@@ -238,7 +238,7 @@ class P2PService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _closeForQwdtt() async {
+  Future<void> _closeForProtectedRoute() async {
     final peers = _connections.values.map((c) => c.pc).toList();
     for (final id in _transfers.keys.toList()) { cancelTransfer(id, silent: true); }
     for (final id in _connections.keys.toList()) { _cleanupConnection(id); }
@@ -300,14 +300,14 @@ class P2PService extends ChangeNotifier {
 
   Future<_P2PConnection> _createConnection(
       String peerPubkey, String transferId, bool isInitiator) async {
-    if (!QwdttController.instance.nativeNetworkAllowed) throw StateError('P2P WebRTC недоступен при выбранном qWDTT');
+    if (!NetworkController.instance.nativeNetworkAllowed) throw StateError('P2P WebRTC недоступен при выбранном Tor или прокси');
     final connectionId = '$peerPubkey-$transferId';
     final config = <String, dynamic>{'iceServers': P2PConstants.iceServers};
     final factory = peerConnectionFactory;
     final pc = factory != null
         ? await factory(config)
         : await createPeerConnection(config);
-    if (!QwdttController.instance.nativeNetworkAllowed) { await releasePeerConnection(pc); throw StateError('P2P blocked by qWDTT'); }
+    if (!NetworkController.instance.nativeNetworkAllowed) { await releasePeerConnection(pc); throw StateError('P2P blocked by the selected protected route'); }
     final conn = _P2PConnection(pc);
     _connections[connectionId] = conn;
 

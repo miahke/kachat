@@ -96,9 +96,8 @@
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:enableOnBackInvokedCallback="true">
-        <activity android:name="com.panchat.qwdtt.VkLoginActivity" android:exported="false"/>
-        <service android:name="com.panchat.qwdtt.QwdttService" android:exported="false" android:foregroundServiceType="specialUse">
-            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-selected local messaging proxy through VK TURN" />
+        <service android:name="com.panchat.network.NetworkService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-selected local Tor proxy for messaging" />
         </service>
         <activity
             android:name=".MainActivity"

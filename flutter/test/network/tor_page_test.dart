@@ -4,9 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nym_bar/features/network/tor_page.dart';
-import 'package:nym_bar/features/qwdtt/qwdtt_controller.dart';
+import 'package:nym_bar/features/network/network_controller.dart';
 
-class TorFake extends QwdttController {
+class TorFake extends NetworkController {
   String phase = 'STARTING';
   int percent = 42;
   void updatePhase(String value) {
@@ -50,11 +50,13 @@ class TorFake extends QwdttController {
 void main() {
   testWidgets('Tor controls stay disabled while settings load', (tester) async {
     final c = TorFake()..settings = Completer<Map<String, dynamic>>();
-    await tester.pumpWidget(MaterialApp(
-      // Tests exercise input state, not the host engine's GPU shader bundle.
-      theme: ThemeData(splashFactory: InkRipple.splashFactory),
-      home: TorPage(controller: c),
-    ));
+    await tester.pumpWidget(
+      MaterialApp(
+        // Tests exercise input state, not the host engine's GPU shader bundle.
+        theme: ThemeData(splashFactory: InkRipple.splashFactory),
+        home: TorPage(controller: c),
+      ),
+    );
 
     expect(
       tester.widget<TextField>(find.byKey(const Key('tor-bridges'))).enabled,

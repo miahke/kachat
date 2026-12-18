@@ -35,7 +35,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 // local_auth's BiometricPrompt requires a FragmentActivity host.
 class MainActivity : FlutterFragmentActivity() {
-    private var qwdttChannel: com.panchat.qwdtt.QwdttChannel? = null
+    private var networkChannel: com.panchat.network.NetworkChannel? = null
     private var shareChannel: MethodChannel? = null
     private var shareListenerReady = false
     @Volatile private var shareDisposed = false
@@ -73,8 +73,8 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        qwdttChannel?.close()
-        qwdttChannel = com.panchat.qwdtt.QwdttChannel(this, flutterEngine.dartExecutor.binaryMessenger)
+        networkChannel?.close()
+        networkChannel = com.panchat.network.NetworkChannel(this, flutterEngine.dartExecutor.binaryMessenger)
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, Transcriber.CHANNEL)
             .setMethodCallHandler { call, result -> Transcriber.handle(applicationContext, call, result) }
@@ -740,8 +740,8 @@ class MainActivity : FlutterFragmentActivity() {
         pendingShares.clear()
         shareChannel?.setMethodCallHandler(null)
         shareChannel = null
-        qwdttChannel?.close()
-        qwdttChannel = null
+        networkChannel?.close()
+        networkChannel = null
         NymCallService.onHangup = null
         NymRing.onToken = null
         NymRing.onAction = null

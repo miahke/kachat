@@ -12,11 +12,13 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 class NetworkSecretStore private constructor(context: Context) {
+    // Keep both legacy names: existing Tor bridge and proxy values use this store and key.
     private val prefs = context.getSharedPreferences("qwdtt_vk_session", Context.MODE_PRIVATE)
+    private val keyAlias = "panchat-nym-vk-v1"
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        return (store.getKey("panchat-nym-vk-v1", null) as? SecretKey) ?: KeyGenerator.getInstance("AES", "AndroidKeyStore").apply {
-            init(KeyGenParameterSpec.Builder("panchat-nym-vk-v1", KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+        return (store.getKey(keyAlias, null) as? SecretKey) ?: KeyGenerator.getInstance("AES", "AndroidKeyStore").apply {
+            init(KeyGenParameterSpec.Builder(keyAlias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes("GCM").setEncryptionPaddings("NoPadding").build())
         }.generateKey()
     }
@@ -39,6 +41,5 @@ class NetworkSecretStore private constructor(context: Context) {
             check(prefs.edit().putString(id, Base64.getEncoder().encodeToString(cipher.iv + cipher.doFinal(plain))).commit())
         } finally { plain.fill(0) }
     }
-    @Synchronized fun remove(id: String) { check(prefs.edit().remove(id).commit()) }
     companion object { fun create(context: Context) = NetworkSecretStore(context.applicationContext) }
 }

@@ -1,19 +1,18 @@
 import 'package:flutter/material.dart';
 
-import '../qwdtt/qwdtt_controller.dart';
-import '../qwdtt/qwdtt_page.dart';
+import '../network/network_controller.dart';
 import 'tor_page.dart';
 import 'proxy_page.dart';
 
 class NetworkSettingsPage extends StatefulWidget {
   const NetworkSettingsPage({super.key, this.controller});
-  final QwdttController? controller;
+  final NetworkController? controller;
   @override
   State<NetworkSettingsPage> createState() => _NetworkSettingsPageState();
 }
 
 class _NetworkSettingsPageState extends State<NetworkSettingsPage> {
-  QwdttController get c => widget.controller ?? QwdttController.instance;
+  NetworkController get c => widget.controller ?? NetworkController.instance;
   @override
   void initState() {
     super.initState();
@@ -37,7 +36,6 @@ class _NetworkSettingsPageState extends State<NetworkSettingsPage> {
                   Text(
                     'Способ подключения: ${switch (c.route) {
                       'TOR' => 'Tor',
-                      'VK' => 'qWDTT',
                       'PROXY' => 'HTTP / SOCKS5',
                       'DIRECT' => 'Прямое подключение',
                       _ => 'Заблокирован',
@@ -100,23 +98,6 @@ class _NetworkSettingsPageState extends State<NetworkSettingsPage> {
               ),
             ),
           ),
-          Card(
-            child: ListTile(
-              key: const Key('network-qwdtt'),
-              leading: const Icon(Icons.router_outlined),
-              title: const Text('qWDTT · VK TURN'),
-              subtitle: const Text(
-                'Подключение через свой сервер. Настройки ключа, VK TURN и сервера внутри.',
-              ),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(
-                  builder: (_) => QwdttPage(controller: c),
-                ),
-              ),
-            ),
-          ),
           const SizedBox(height: 16),
           Card(
             child: ListTile(
@@ -144,7 +125,7 @@ class _NetworkSettingsPageState extends State<NetworkSettingsPage> {
               label: const Text('Включить прямое подключение'),
             ),
             const Text(
-              'Этот вариант отключает Tor, qWDTT и внешний прокси. Соединения устанавливаются непосредственно с серверами приложения.',
+              'Этот вариант отключает Tor и внешний прокси. Соединения устанавливаются непосредственно с серверами приложения.',
             ),
           ],
           if (c.error != null)

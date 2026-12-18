@@ -1,4 +1,4 @@
-import '../../qwdtt/qwdtt_controller.dart';
+import '../../network/network_controller.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -95,7 +95,7 @@ class GoogleKeyBackupStore implements KeyBackupStore {
 
   @override
   Future<String> signIn() async {
-    if (!QwdttController.instance.nativeNetworkAllowed) throw StateError('Вход во внешний облачный аккаунт недоступен через qWDTT.');
+    if (!NetworkController.instance.nativeNetworkAllowed) throw StateError('Вход во внешний облачный аккаунт недоступен через выбранный защищённый маршрут.');
     await _ensureInitialized();
     final GoogleSignInAccount account;
     try {
@@ -249,7 +249,7 @@ class AppleLegacyKeyBackupStore implements KeyBackupStore {
 
   @override
   Future<String> signIn() async {
-    if (!QwdttController.instance.nativeNetworkAllowed) throw StateError('Вход во внешний облачный аккаунт недоступен через qWDTT.');
+    if (!NetworkController.instance.nativeNetworkAllowed) throw StateError('Вход во внешний облачный аккаунт недоступен через выбранный защищённый маршрут.');
     final AuthorizationCredentialAppleID credential;
     try {
       credential = await SignInWithApple.getAppleIDCredential(

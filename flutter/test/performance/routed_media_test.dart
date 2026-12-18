@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
-import 'package:nym_bar/features/qwdtt/routed_media.dart';
+import 'package:nym_bar/features/network/routed_media.dart';
 
 class _Paths extends PathProviderPlatform {
   _Paths(this.path);

@@ -23,7 +23,8 @@ bool proxyUnreachable(Object outcome) {
   return outcome is SocketException ||
       outcome is TlsException ||
       outcome is HttpException ||
-      outcome is http.ClientException;
+      outcome is http.ClientException ||
+      outcome is TimeoutException;
 }
 
 bool _unreachableResponse(http.BaseResponse res) {
@@ -51,7 +52,7 @@ String? _header(Map<String, String> headers, String name) {
   final direct = headers[name];
   if (direct != null) return direct;
   for (final e in headers.entries) {
-    if (e.key.toLowerCase() == name) return e.value;
+    if (e.key.toLowerCase() == name.toLowerCase()) return e.value;
   }
   return null;
 }
@@ -74,9 +75,15 @@ Future<bool> mediaProxyUnreachable(
       unawaited(res.stream.listen((_) {}).cancel());
       return proxyUnreachable(res);
     }
-    final body = await _readBounded(res.stream, 4096).timeout(responseTimeout);
-    return proxyUnreachable(http.Response.bytes(body, res.statusCode,
-        headers: res.headers, request: res.request));
+    final body = await _readBounded(res.stream, 4096, responseTimeout);
+    return proxyUnreachable(
+      http.Response.bytes(
+        body,
+        res.statusCode,
+        headers: res.headers,
+        request: res.request,
+      ),
+    );
   } catch (e) {
     return proxyUnreachable(e);
   } finally {
@@ -84,25 +91,51 @@ Future<bool> mediaProxyUnreachable(
   }
 }
 
-Future<List<int>> _readBounded(Stream<List<int>> stream, int max) async {
+/// Reads at most [max] bytes and always cancels the subscription on completion,
+/// overflow, stream error or timeout so a stalled worker cannot leak a reader.
+Future<List<int>> _readBounded(
+  Stream<List<int>> stream,
+  int max,
+  Duration timeout,
+) {
   final out = <int>[];
   final done = Completer<List<int>>();
-  late StreamSubscription<List<int>> sub;
+  StreamSubscription<List<int>>? sub;
+  Timer? timer;
+
+  void finish(List<int> value) {
+    if (done.isCompleted) return;
+    timer?.cancel();
+    final active = sub;
+    if (active != null) unawaited(active.cancel());
+    done.complete(value);
+  }
+
+  void fail(Object error) {
+    if (done.isCompleted) return;
+    timer?.cancel();
+    final active = sub;
+    if (active != null) unawaited(active.cancel());
+    done.completeError(error);
+  }
+
   sub = stream.listen(
     (chunk) {
       out.addAll(chunk);
-      if (out.length >= max && !done.isCompleted) {
-        done.complete(out.sublist(0, max));
-        unawaited(sub.cancel());
+      if (out.length >= max) {
+        finish(out.sublist(0, max));
       }
     },
-    onError: (Object e) {
-      if (!done.isCompleted) done.completeError(e);
-    },
-    onDone: () {
-      if (!done.isCompleted) done.complete(out);
-    },
+    onError: fail,
+    onDone: () => finish(out),
     cancelOnError: true,
   );
+  if (done.isCompleted) {
+    unawaited(sub.cancel());
+  } else {
+    timer = Timer(timeout, () {
+      fail(TimeoutException('Media proxy probe body timed out', timeout));
+    });
+  }
   return done.future;
 }

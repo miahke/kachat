@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nym_bar/features/qwdtt/qwdtt_controller.dart';
+import 'package:nym_bar/features/network/network_controller.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -25,7 +25,6 @@ void main() {
         expect((call.arguments as Map)['route'], 'PROXY');
       }
       if (call.method == 'connectProxy') phase = 'READY';
-      if (call.method == 'disconnect') phase = 'STOPPED';
       return {
         'selected': true,
         'route': 'PROXY',
@@ -35,7 +34,7 @@ void main() {
       };
     });
     final original = HttpOverrides.current;
-    final c = QwdttController(channel: channel, supported: () => true);
+    final c = NetworkController(channel: channel, supported: () => true);
     addTearDown(() {
       c.dispose();
       HttpOverrides.global = original;
@@ -47,9 +46,6 @@ void main() {
     expect(c.state, 'READY');
     expect(c.nativeNetworkAllowed, false);
     expect(calls.indexOf('select'), lessThan(calls.indexOf('connectProxy')));
-    await c.command('disconnect');
-    expect(c.selected, true);
-    expect(c.nativeNetworkAllowed, false);
     expect(calls, isNot(contains('direct')));
   });
 }
