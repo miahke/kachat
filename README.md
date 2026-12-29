@@ -36,3 +36,11 @@ alone do not establish device performance, live network availability or security
 
 Original upstream documentation is retained in
 [docs/upstream/NYM-README.md](docs/upstream/NYM-README.md).
+
+## AI-assisted development
+
+Some changes were developed with assistance from Pupe (a ChatGPT Dot by OpenAI).
+Pupe has no separate GitHub contributor profile. Some historical AI-assisted
+commits used incorrect Git author metadata; the unrelated GitHub profile linked
+by that metadata should not be understood as the AI assistant or credited for
+those changes. This clarification does not change upstream licensing or notices.
