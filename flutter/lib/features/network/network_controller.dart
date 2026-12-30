@@ -89,7 +89,10 @@ class NetworkController extends ChangeNotifier {
   Future<void> checkConnection() async {
     if (probeState == 'checking') return;
     final gateway = _gateway;
-    if (!selected || state != 'READY' || gateway == null) {
+    if (!selected ||
+        state != 'READY' ||
+        gateway == null ||
+        gateway.mode != GatewayMode.socks) {
       probeState = 'error';
       probeMessage = 'Сначала подключите защищённый маршрут.';
       notifyListeners();
@@ -131,14 +134,21 @@ class NetworkController extends ChangeNotifier {
 
   String? error;
   final Set<FutureOr<void> Function()> _nativeRouteGuards = {};
-  bool get selected => _snapshot['selected'] == true;
+  bool get selected =>
+      _snapshot['selected'] == true ||
+      (supported && _snapshot['selected'] != false);
   String get state => _snapshot['state'] as String? ?? 'STOPPED';
   List<Map<String, dynamic>> get events =>
       ((_snapshot['events'] as List?) ?? [])
           .map((e) => Map<String, dynamic>.from(e as Map))
           .toList();
   bool get nativeNetworkAllowed =>
-      !selected && _gateway?.mode != GatewayMode.blocked;
+      !selected &&
+      (!supported ||
+          (!busy &&
+              !_disposed &&
+              reportedRoute == 'DIRECT' &&
+              _gateway?.mode == GatewayMode.direct));
 
   void registerNativeGuard(FutureOr<void> Function() guard) =>
       _nativeRouteGuards.add(guard);
@@ -158,8 +168,11 @@ class NetworkController extends ChangeNotifier {
       if (!busy && revision == _revision) _apply(value);
     } catch (_) {
       if (!busy && revision == _revision) {
-        _snapshot = {'selected': true, 'state': 'ERROR'};
-        error = 'Настройки сети недоступны; прямой выход заблокирован.';
+        _snapshot = {
+          'selected': true,
+          'state': 'ERROR',
+          'error': 'Настройки сети недоступны; прямой выход заблокирован.',
+        };
       }
     }
     _poll = Timer.periodic(const Duration(seconds: 1), (_) => refresh());
@@ -176,9 +189,21 @@ class NetworkController extends ChangeNotifier {
       if (!busy && revision == _revision) _apply(value);
     } catch (_) {
       if (!busy && revision == _revision) {
+        _invalidateMediaSessions();
+        _probeClient?.close(force: true);
+        probeState = 'idle';
+        probeMessage = null;
         _gateway?.block();
         _routeKey = null;
-        _snapshot = {..._snapshot, 'selected': true, 'state': 'ERROR'};
+        _snapshot = {
+          'selected': true,
+          'state': 'ERROR',
+          'error': 'Настройки сети недоступны; прямой выход заблокирован.',
+        };
+        // A previously permitted native connection must also be closed.
+        for (final guard in _nativeRouteGuards.toList()) {
+          unawaited(Future<void>.sync(guard).catchError((Object _) {}));
+        }
         notifyListeners();
       }
     } finally {
@@ -192,13 +217,20 @@ class NetworkController extends ChangeNotifier {
     if (value['selected'] is! bool) {
       throw const FormatException('Missing route selection');
     }
+    if (value['selected'] == false && value['route'] != 'DIRECT') {
+      throw const FormatException('Inconsistent direct route');
+    }
+    if (value['selected'] == true && value['route'] == 'DIRECT') {
+      throw const FormatException('Inconsistent protected route');
+    }
     final changed = !const DeepCollectionEquality().equals(_snapshot, value);
     _snapshot = value;
     final external = value['route'] == 'PROXY';
+    final protectedRoute = external || value['route'] == 'TOR';
     final socks = (external ? value['proxy'] : value['socks']) as Map?;
     final key = !selected
         ? 'DIRECT'
-        : state == 'READY' && socks != null
+        : protectedRoute && state == 'READY' && socks != null
         ? '${value['generation']}:${socks['host']}:${socks['type']}:${socks['port']}:${socks['username']}:${socks['password']}'
         : 'BLOCKED';
     if (_routeKey != key) {
@@ -219,7 +251,7 @@ class NetworkController extends ChangeNotifier {
       }
       if (!selected) {
         _gateway?.useDirect();
-      } else if (state == 'READY' && socks != null) {
+      } else if (protectedRoute && state == 'READY' && socks != null) {
         _gateway?.useSocks(
           SocksTarget(
             socks['port'] as int,

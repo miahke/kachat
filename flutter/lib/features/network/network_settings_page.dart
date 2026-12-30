@@ -44,7 +44,9 @@ class _NetworkSettingsPageState extends State<NetworkSettingsPage> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    c.selected
+                    c.route == 'BLOCKED'
+                        ? 'Маршрут не подтверждён. Прямое подключение заблокировано.'
+                        : c.selected
                         ? switch (c.state) {
                             'READY' =>
                               c.route == 'PROXY'
@@ -70,7 +72,9 @@ class _NetworkSettingsPageState extends State<NetworkSettingsPage> {
                     const Text(
                       'При сбое выбранного маршрута прямое подключение не включается. При его отключении вручную приложение переключится на прямое подключение.',
                     ),
-                  if (c.selected && c.state == 'READY')
+                  if (const {'TOR', 'PROXY'}.contains(c.route) &&
+                      c.selected &&
+                      c.state == 'READY')
                     TextButton.icon(
                       onPressed: c.probeState == 'checking'
                           ? null

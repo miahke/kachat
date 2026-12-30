@@ -37,10 +37,13 @@ class VaultPreencryptedSecretsException implements Exception {
 
 /// Identity encryption at rest: PBKDF2-SHA256 (310k iterations) to AES-GCM-256, blobs `enc:v1:<b64 iv>:<b64 ct>` like the PWA.
 class IdentityVault {
-  IdentityVault(this._kv, this._secure,
-      {bool? escrow, BiometricSecretStore? biometric})
-      : _escrow = escrow ?? BackgroundRefreshService.isSupported,
-        _biometric = biometric ?? PlatformBiometricSecretStore();
+  IdentityVault(
+    this._kv,
+    this._secure, {
+    bool? escrow,
+    BiometricSecretStore? biometric,
+  }) : _escrow = escrow ?? BackgroundRefreshService.isSupported,
+       _biometric = biometric ?? PlatformBiometricSecretStore();
 
   final KeyValueStore _kv;
   final SecureStoreLike _secure;
@@ -57,6 +60,19 @@ class IdentityVault {
   static const List<String> vaultKeys = SecretKeys.all;
 
   bool get isEnabled => _kv.getBool(StorageKeys.vaultEnabled);
+  bool get enablePending => _kv.getBool(StorageKeys.vaultEnablePending);
+
+  // Serialize initial encryption with vault-aware writes from the live account.
+  Future<void> _vaultWrites = Future<void>.value();
+  Future<void> get settledWrites => _vaultWrites;
+  Future<T> _serialize<T>(Future<T> Function() body) {
+    final next = _vaultWrites.then((_) => body());
+    _vaultWrites = next.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return next;
+  }
 
   /// `'password'`, `'pin'`, or `'biometric'`.
   String get method => _kv.getString(StorageKeys.vaultMethod) ?? 'password';
@@ -110,9 +126,16 @@ class IdentityVault {
     return utf8.decode(clear);
   }
 
-  /// Derives a key from [password], encrypts existing plaintext secrets, and persists salt, method and check token.
-  Future<void> enable(
-      {required String method, required String password}) async {
+  /// Derives and persists the factor before changing any identity secret.
+  /// An interrupted first enable can then resume using exactly the same key.
+  Future<void> enable({required String method, required String password}) =>
+      _serialize(() => _enable(method: method, password: password));
+
+  Future<void> _enable({
+    required String method,
+    required String password,
+  }) async {
+    if (_kv.isRevoked) throw StateError('The account has changed.');
     if (isEnabled) throw StateError('Encryption is already enabled.');
     final isBio = method == 'biometric';
     if (!isBio && password.length < 4) {
@@ -121,23 +144,53 @@ class IdentityVault {
     await _ensureNoPreencryptedSecrets();
     final salt = _randomBytes(16);
     final key = await _deriveKey(password, salt);
+    final check = await _encrypt(key, _checkPlaintext);
 
-    for (final name in vaultKeys) {
-      final cur = await _secure.get(name);
-      if (cur == null || cur.startsWith('enc:v1:')) continue;
-      await _secure.set(name, await _encrypt(key, cur));
+    // KeyValueStore's ordinary setters may queue failed writes rather than
+    // throw. Never replace plaintext until each required write reports success.
+    await _writeRequired(StorageKeys.vaultSalt, base64.encode(salt));
+    await _writeRequired(
+      StorageKeys.vaultMethod,
+      isBio ? 'biometric' : 'password',
+    );
+    await _writeRequired(StorageKeys.vaultCheck, check);
+    await _writeRequired(StorageKeys.vaultEnablePending, 'true');
+    await _writeRequired(StorageKeys.vaultEnabled, 'true');
+    await _finishInitialEncryption(key);
+  }
+
+  Future<void> _writeRequired(String name, String value) async {
+    if (!await _kv.setStringChecked(name, value)) {
+      // Do not allow a queued failed metadata write to later become committed
+      // after the transaction has returned an error.
+      KeyValueStore.dropHeld(name);
+      throw StateError('Could not save vault metadata. Try again.');
     }
+  }
 
-    await _kv.setString(StorageKeys.vaultSalt, base64.encode(salt));
-    // PIN persists as `'password'`; only biometric is distinct.
-    await _kv.setString(
-        StorageKeys.vaultMethod, isBio ? 'biometric' : 'password');
-    await _kv.setString(
-        StorageKeys.vaultCheck, await _encrypt(key, _checkPlaintext));
-    await _kv.setBool(StorageKeys.vaultEnabled, true);
+  Future<void> _finishInitialEncryption(SecretKey key) async {
+    // On resumption verify every previously encrypted value before any change.
+    // Never re-encrypt an existing ciphertext or discard unreadable secrets.
+    final plaintext = <String, String>{};
+    for (final name in vaultKeys) {
+      final value = await _secure.get(name);
+      if (value == null) continue;
+      if (value.startsWith('enc:v1:')) {
+        await _decrypt(key, value);
+      } else {
+        plaintext[name] = value;
+      }
+    }
+    for (final entry in plaintext.entries) {
+      final blob = await _encrypt(key, entry.value);
+      if (!isEnabled || !enablePending) {
+        throw StateError('Vault setup was interrupted. Unlock to continue.');
+      }
+      await _secure.set(entry.key, blob);
+    }
+    await _writeRequired(StorageKeys.vaultEnablePending, 'false');
     await _kv.setBool(StorageKeys.encryptAtRestPref, true);
     await _kv.remove(StorageKeys.encryptAtRestPromptDismissed);
-    // Enabling leaves the vault unlocked for this session.
     _sessionKey = key;
     await _escrowBackgroundKey(key);
   }
@@ -164,7 +217,7 @@ class IdentityVault {
 
   /// Unlocks with the escrowed key for a background wake only; null without a valid escrow.
   Future<Map<String, String>?> unlockForBackgroundWake() async {
-    if (!isEnabled) return null;
+    if (!isEnabled || enablePending) return null;
     final stored = await _secure.get(_bgKeyName);
     if (stored == null || stored.isEmpty) return null;
     final SecretKey key;
@@ -189,7 +242,9 @@ class IdentityVault {
       final blob = await _secure.get(name);
       if (blob == null) continue;
       try {
-        out[name] = blob.startsWith('enc:v1:') ? await _decrypt(key, blob) : blob;
+        out[name] = blob.startsWith('enc:v1:')
+            ? await _decrypt(key, blob)
+            : blob;
       } catch (_) {
         return null;
       }
@@ -212,14 +267,21 @@ class IdentityVault {
   }
 
   /// Derives the key, verifies the check token, and returns decrypted secrets by name; throws on a wrong factor.
-  Future<Map<String, String>> unlock(String password) async {
+  Future<Map<String, String>> unlock(String password) =>
+      _serialize(() => _unlock(password));
+
+  Future<Map<String, String>> _unlock(String password) async {
     if (!isEnabled) return {};
     final saltB64 = _kv.getString(StorageKeys.vaultSalt);
     if (saltB64 == null) throw StateError('Vault metadata is corrupt.');
     final key = await _deriveKey(password, base64.decode(saltB64));
 
     final check = _kv.getString(StorageKeys.vaultCheck);
-    if (check != null && check.startsWith('enc:v1:')) {
+    if (enablePending && (check == null || !check.startsWith('enc:v1:'))) {
+      throw StateError('Vault metadata is corrupt.');
+    }
+    final hasCheck = check != null && check.startsWith('enc:v1:');
+    if (hasCheck) {
       // Any check-token failure surfaces as one user-facing message.
       try {
         final v = await _decrypt(key, check); // throws on wrong key
@@ -230,7 +292,14 @@ class IdentityVault {
         throw StateError(wrongPasswordOrPin);
       }
     }
-    // Retain the key for the session so post-boot secret writes stay encrypted.
+    // Android secure-storage writes use asynchronous persistence. A process
+    // killed just after the completion marker may still have a plaintext
+    // value. On the next authenticated unlock, finish that value as well.
+    if (!enablePending && hasCheck && await hasUnencryptedSecret()) {
+      await _writeRequired(StorageKeys.vaultEnablePending, 'true');
+    }
+    if (enablePending) await _finishInitialEncryption(key);
+    // Retain the key only after completing the pending encryption.
     _sessionKey = key;
     await _escrowBackgroundKey(key);
     final out = <String, String>{};
@@ -243,7 +312,7 @@ class IdentityVault {
   }
 
   Future<bool> changePassword(String current, String next) async {
-    if (!isEnabled || method == 'biometric') return false;
+    if (!isEnabled || enablePending || method == 'biometric') return false;
     if (next.length < 4) {
       throw ArgumentError('Use at least 4 characters.');
     }
@@ -340,7 +409,10 @@ class IdentityVault {
     }
   }
 
-  Future<void> enableBiometric() async {
+  Future<void> enableBiometric() => _serialize(_enableBiometric);
+
+  Future<void> _enableBiometric() async {
+    if (_kv.isRevoked) throw StateError('The account has changed.');
     if (isEnabled) throw StateError('Encryption is already enabled.');
     // Check before touching the device-wide biometric slot. It is shared by all
     // accounts, so a failed preflight must not replace or delete its owner key.
@@ -366,11 +438,13 @@ class IdentityVault {
       }
       throw const BiometricVaultException(BiometricVaultFailure.verifyFailed);
     }
-    await _kv.setBool(StorageKeys.vaultBioProtected, true);
+    await _writeRequired(StorageKeys.vaultBioProtected, 'true');
     try {
-      await enable(method: 'biometric', password: secret);
+      await _enable(method: 'biometric', password: secret);
     } catch (_) {
-      await _kv.remove(StorageKeys.vaultBioProtected);
+      // If the metadata was committed, this is the only factor that can
+      // resume the migration. Keep the protected slot and its ownership flag.
+      if (!isEnabled) await _kv.remove(StorageKeys.vaultBioProtected);
       rethrow;
     }
     await _dropPlainSecret();
@@ -394,7 +468,9 @@ class IdentityVault {
     if (!isEnabled) return {};
     final plain = biometricProtected ? null : await _secure.get(bioSecretName);
     if (plain == null || plain.isEmpty) {
-      final out = await _unlockWithBiometricSecret(await _readProtectedSecret());
+      final out = await _unlockWithBiometricSecret(
+        await _readProtectedSecret(),
+      );
       if (!biometricProtected) {
         await _kv.setBool(StorageKeys.vaultBioProtected, true);
       }
@@ -485,13 +561,23 @@ class IdentityVault {
     } catch (_) {}
   }
 
-  /// Stores an `enc:v1:` blob while the vault is unlocked, otherwise plaintext.
-  Future<void> secretSet(String name, String value) async {
+  /// Never replace encrypted identity material with plaintext while locked.
+  Future<void> secretSet(String name, String value) =>
+      _serialize(() => _secretSet(name, value));
+
+  Future<void> _secretSet(String name, String value) async {
+    if (_kv.isRevoked) throw StateError('The account has changed.');
     final key = _sessionKey;
+    if (isEnabled && key == null) {
+      throw StateError('Unlock the vault before writing identity secrets.');
+    }
     if (isEnabled && key != null) {
       var blob = await _encrypt(key, value);
       final now = _sessionKey;
-      if (now != null && !identical(now, key)) blob = await _encrypt(now, value);
+      if (now != null && !identical(now, key)) {
+        blob = await _encrypt(now, value);
+      }
+      if (_kv.isRevoked) throw StateError('The account has changed.');
       await _secure.set(name, blob);
     } else {
       await _secure.set(name, value);
@@ -501,6 +587,7 @@ class IdentityVault {
   Future<void> _clearMeta() async {
     await _kv.remove(StorageKeys.vaultBioProtected);
     await _kv.remove(StorageKeys.vaultEnabled);
+    await _kv.remove(StorageKeys.vaultEnablePending);
     await _kv.remove(StorageKeys.vaultSalt);
     await _kv.remove(StorageKeys.vaultMethod);
     await _kv.remove(StorageKeys.vaultCred);

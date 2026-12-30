@@ -1378,6 +1378,7 @@ const List<String> kAppStringsCatalog = <String>[
   'Very High (24 bits)',
   'Very Low (100px)',
   'Very Low (8 bits)',
+  'Encryption setup was interrupted. Restart the app and unlock with the original password, PIN or biometrics to finish. Do not delete the identity.',
   'Vault setup is incomplete and encrypted identity data was found. Do not delete it or try enabling encryption again. Before taking further action, make sure you can access your saved identity backup.',
   'Video call',
   'Visual Transparency',

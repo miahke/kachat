@@ -169,6 +169,29 @@ class _VaultSettingsModalState extends ConsumerState<VaultSettingsModal> {
       child: CircularProgressIndicator(strokeWidth: 2, color: c.primary));
 
   Widget _enabledView(NymColors c, IdentityVault vault) {
+    if (vault.enablePending) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _modalHeader(c, tr('Identity encryption')),
+          Text(
+            tr(
+              'Encryption setup was interrupted. Restart the app and unlock '
+              'with the original password, PIN or biometrics to finish. '
+              'Do not delete the identity.',
+            ),
+            style: TextStyle(color: c.textDim, fontSize: 13, height: 1.5),
+          ),
+          const SizedBox(height: 24),
+          ModalChrome.iconButton(
+            c,
+            tr('Close'),
+            () => Navigator.of(context).pop(),
+          ),
+        ],
+      );
+    }
     if (_view == 'change') return _changeView(c, vault);
     if (_view == 'off') return _offView(c, vault);
     final isBio = vault.method == 'biometric';
