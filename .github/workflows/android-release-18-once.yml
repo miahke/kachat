@@ -202,28 +202,3 @@ jobs:
           path: release-output/
           if-no-files-found: error
 
-  publish:
-    needs: verify
-    if: false
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: verified-android-apks
-          path: release-output
-      - name: Publish verified GitHub release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          REQUESTED_TAG: kachat-v3.75.545.18
-        run: |
-          cd release-output
-          sha256sum -c SHA256SUMS
-          gh api --method POST "repos/$GH_REPO/git/refs" \
-            -f "ref=refs/tags/$REQUESTED_TAG" -f "sha=$GITHUB_SHA" >/dev/null
-          gh release create "$REQUESTED_TAG" ./*.apk SHA256SUMS verification.txt \
-            --verify-tag --title "kachat ${REQUESTED_TAG#kachat-v}" \
-            --notes-file RELEASE_NOTES.md
