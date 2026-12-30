@@ -1,0 +1,88 @@
+name: Kachat Android candidate check
+on:
+  push:
+    branches:
+      - codex/kachat-18-android-check
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      FLUTTER_REVISION: c197ca5199e9ee5661e865596c9c07294dfab51c
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check exact candidate
+        run: |
+          test "$(git rev-parse HEAD^)" = '8cbee1429e43ea001a2414034020407d8b0ff6b3'
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/android-candidate-check.yml'
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare Android and Flutter
+        shell: bash
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-$RUNNER_TEMP/android-sdk}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$ANDROID_HOME" "$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            tools_dir=$(mktemp -d "$RUNNER_TEMP/android-tools.XXXXXX")
+            curl --fail --silent --show-error --location --retry 3 \
+              https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip \
+              --output "$tools_dir/cmdline-tools.zip"
+            unzip -q "$tools_dir/cmdline-tools.zip" -d "$tools_dir"
+            mkdir -p "$ANDROID_HOME/cmdline-tools"
+            mv "$tools_dir/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+          fi
+          (set +o pipefail; yes | "$sdkmanager" --licenses >/dev/null)
+          "$sdkmanager" 'platform-tools' 'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          printf 'ANDROID_NDK_HOME=%s\n' "$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          flutter_sdk="$RUNNER_TEMP/flutter-sdk"
+          git init --quiet "$flutter_sdk"
+          git -C "$flutter_sdk" remote add origin https://github.com/flutter/flutter.git
+          git -C "$flutter_sdk" fetch --depth=1 origin refs/tags/3.47.9:refs/tags/3.47.9
+          test "$(git -C "$flutter_sdk" rev-parse 'refs/tags/3.47.9^{commit}')" = "$FLUTTER_REVISION"
+          git -C "$flutter_sdk" checkout --quiet --detach FETCH_HEAD
+          printf '%s\n' "$flutter_sdk/bin" >> "$GITHUB_PATH"
+          "$flutter_sdk/bin/flutter" precache --android
+      - name: Build pinned offline TinyASR for Android
+        run: tools/build-tinyasr.sh
+      - name: Run Flutter checks
+        working-directory: flutter
+        run: |
+          flutter analyze
+          flutter test --reporter expanded
+      - name: Run Android unit tests
+        working-directory: flutter/android
+        run: ./gradlew :app:testDebugUnitTest
+      - name: Verify native checksums
+        run: tools/arti-build/verify-checksums.sh
+      - name: Build debug APK
+        working-directory: flutter
+        run: flutter build apk --no-pub --debug --target-platform android-arm64
+      - name: Verify debug APK packaging
+        working-directory: flutter
+        shell: bash
+        run: |
+          apk=build/app/outputs/flutter-apk/app-debug.apk
+          python3 - "$apk" <<'PY'
+          import hashlib, sys, zipfile
+          expected = {
+              'assets/flutter_assets/assets/tinyasr/en-ru-uk.tzf.gz': '5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53',
+              'assets/flutter_assets/assets/tinyasr/silero_vad.onnx.gz': '4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13',
+          }
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              assert z.getinfo('lib/arm64-v8a/libtinyasr.so').file_size > 0
+              for path, digest in expected.items():
+                  assert hashlib.sha256(z.read(path)).hexdigest() == digest, path
+              print('TinyASR ABI and both bundled models verified')
+          PY
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$apk" | sed -n '1p'
+          sha256sum "$apk"
