@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderEditable;
 import 'package:flutter/scheduler.dart';
@@ -48,6 +49,8 @@ import '../../features/send_as/send_as_service.dart' show SendAsResult;
 import '../../features/accounts/account_host.dart' show accountsProvider;
 import '../../services/relay/queued_sends.dart';
 import '../../features/dm_polls/dm_polls_providers.dart';
+import '../../features/dictation/dictation_dialog.dart';
+import '../../features/dictation/draft_insert.dart';
 import '../../features/dm_polls/dm_polls_service.dart' show DmPollsService;
 import '../../features/emoji/custom_emoji.dart';
 import '../../features/emoji/emoji_block.dart';
@@ -185,6 +188,13 @@ class _ComposerState extends ConsumerState<Composer>
 
   @visibleForTesting
   void debugSetDraft(String text) => _controller.text = text;
+
+  @visibleForTesting
+  String get debugDraftText => _controller.text;
+
+  @visibleForTesting
+  Future<void> debugDictation(Future<String?> Function() prompt) =>
+      _openDictation(prompt: prompt);
 
   @visibleForTesting
   Future<void> debugSend() => _send();
@@ -383,6 +393,7 @@ class _ComposerState extends ConsumerState<Composer>
   }
 
   Future<bool> _startVoice() async {
+    if (_dictationOpen) return false;
     if (_voice != null) return true;
     final st = _mediaFeature('voice');
     if (st.level == MediaFeatureLevel.off) {
@@ -2052,6 +2063,10 @@ class _ComposerState extends ConsumerState<Composer>
                       _pillOn ? none : SizedBox(width: gap),
                       Expanded(child: input),
                       _pillOn ? none : SizedBox(width: gap),
+                      if (!_pillOn && _dictationSupported) ...[
+                        _dictationButton(),
+                        SizedBox(width: gap),
+                      ],
                       _pillOn ? none : _primaryButton(sendEnabled, phone),
                     ],
                   );
@@ -2361,6 +2376,10 @@ class _ComposerState extends ConsumerState<Composer>
             ),
           ),
           SizedBox(width: _rowGap),
+          if (_dictationSupported) ...[
+            _dictationButton(bare: t),
+            SizedBox(width: _rowGap),
+          ],
           _primaryButton(_rowSendEnabled, _rowPhone, inset: 4 * t, bare: t),
         ],
       ),
@@ -3548,6 +3567,42 @@ class _ComposerState extends ConsumerState<Composer>
 
   String _mediaTooltip(String label, MediaFeatureState st) =>
       st.reason.isEmpty ? tr(label) : '${tr(label)} — ${tr(st.reason)}';
+
+  bool get _dictationSupported => defaultTargetPlatform == TargetPlatform.android;
+  bool _dictationOpen = false;
+
+  Widget _dictationButton({double bare = 0}) => _IconBtn(
+        key: const ValueKey('offlineDictationBtn'),
+        svg: ComposerIcons.dictation,
+        tooltip: tr('Offline dictation'),
+        enabled: !_dictationOpen && _voice == null,
+        bare: bare,
+        onTap: () => unawaited(_openDictation()),
+      );
+
+  Future<void> _openDictation({Future<String?> Function()? prompt}) async {
+    if (!_dictationSupported || _dictationOpen || _voice != null) return;
+    final view = _chatView();
+    final epoch = _viewSwitches.value;
+    final controller = ref.read(nostrControllerProvider);
+    final identity = controller.identity;
+    final scope = controller.aiConsentScope;
+    final threadEpoch = controller.activeThreadEpoch;
+    setState(() => _dictationOpen = true);
+    try {
+      final text = await (prompt?.call() ??
+          showLocalDictation(context, conversationChanges: _viewSwitches));
+      if (text == null || text.trim().isEmpty ||
+          !_viewIsCurrent(epoch, view, controller: controller, identity: identity,
+              controllerScope: scope, threadEpoch: threadEpoch)) {
+        return;
+      }
+      _controller.value = insertDictationDraft(_controller.value, text);
+      _onInputChanged();
+    } finally {
+      if (mounted) setState(() => _dictationOpen = false);
+    }
+  }
 
   Widget _micButton({double bare = 0}) {
     final st = _mediaFeature('voice');

@@ -24,6 +24,12 @@ class ComposerIcons {
       '<line x1="12" y1="5" x2="12" y2="19"/>'
       '<line x1="5" y1="12" x2="19" y2="12"/></svg>';
 
+  static const String dictation =
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+      'stroke-linecap="round" stroke-linejoin="round">'
+      '<rect x="3" y="3" width="5" height="10" rx="2.5"/>'
+      '<path d="M1 10a4.5 4.5 0 0 0 9 0M5.5 15v4M3 19h5M13 5h9M17.5 5v14M14 19h7"/></svg>';
+
   static const String paperPlane =
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
       'stroke-linecap="round" stroke-linejoin="round">'

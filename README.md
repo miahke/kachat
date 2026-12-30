@@ -20,6 +20,8 @@ AGPL-3.0 terms are retained in [LICENSE](LICENSE) and [NOTICE](NOTICE).
   SOCKS imports. MTProto and Shadowsocks are separate unsupported protocols.
 - Local per-account archive for chats, groups and channels, themes, Russian UI,
   and a lighter adaptive launcher icon with a themed-icon layer.
+- Offline Android dictation (TinyASR, bundled Russian/English/Ukrainian model),
+  with user-controlled recording and editable draft insertion. No speech API.
 - Store and payment functions are available in Information behind safety
   confirmations. Independently review recipients, invoices and amounts:
   payments may be irreversible and refunds are not guaranteed.

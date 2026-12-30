@@ -3027,5 +3027,18 @@
   "Lightning address": "Адрес Lightning",
   "Enter a valid public key and Lightning address.": "Введите корректный открытый ключ и адрес Lightning.",
   "Vault setup is incomplete and encrypted identity data was found. Do not delete it or try enabling encryption again. Before taking further action, make sure you can access your saved identity backup.": "Настройка шифрования не завершена: обнаружены зашифрованные данные личности. Не удаляйте их и не пытайтесь включить шифрование снова. Прежде чем предпринимать дальнейшие действия, убедитесь, что у вас есть доступ к резервной копии личности.",
-  "Encryption setup was interrupted. Restart the app and unlock with the original password, PIN or biometrics to finish. Do not delete the identity.": "Настройка шифрования прервана. Перезапустите приложение и разблокируйте его исходным паролем, PIN-кодом или биометрией, чтобы завершить настройку. Не удаляйте личность."
+  "Encryption setup was interrupted. Restart the app and unlock with the original password, PIN or biometrics to finish. Do not delete the identity.": "Настройка шифрования прервана. Перезапустите приложение и разблокируйте его исходным паролем, PIN-кодом или биометрией, чтобы завершить настройку. Не удаляйте личность.",
+  "Offline dictation": "Локальная диктовка",
+  "TinyASR runs entirely on this device. Audio stays in memory; only the edited draft is inserted.": "TinyASR работает полностью на устройстве. Аудио остаётся в памяти, вставляется только отредактированный текст.",
+  "Microphone access is unavailable.": "Нет доступа к микрофону.",
+  "The local dictation model or microphone is unavailable. No audio was sent.": "Локальная модель диктовки или микрофон недоступны. Аудио не отправлено.",
+  "No speech recognized. Try again.": "Речь не распознана. Попробуйте ещё раз.",
+  "Local recognition failed. No audio was sent.": "Локальное распознавание не удалось. Аудио не отправлено.",
+  "Preparing local model…": "Подготовка локальной модели…",
+  "Recording": "Запись",
+  "Recognizing on this device…": "Распознавание на устройстве…",
+  "Recognized text": "Распознанный текст",
+  "Start dictation": "Начать диктовку",
+  "Recognize": "Распознать",
+  "Insert into draft": "Вставить в черновик"
 }

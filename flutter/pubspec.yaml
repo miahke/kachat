@@ -140,6 +140,7 @@ flutter:
     # assets/i18n/README.md. Flutter loads an asset only when it is asked for,
     # so carrying 132 of them costs bundle size, not memory.
     - assets/i18n/
+    - assets/tinyasr/
 
   # Bundled Roboto for the primary UI sans — guarantees correct line metrics on
   # any device (including de-Googled / minimal Android builds whose system font
@@ -176,6 +177,6 @@ flutter_launcher_icons:
   image_path: assets/images/kachat-icon.png
   remove_alpha_ios: true
   adaptive_icon_foreground: assets/images/kachat-foreground.png
-  adaptive_icon_background: "#d9f4df"
-  adaptive_icon_foreground_inset: 8
+  adaptive_icon_background: "#07382B"
+  adaptive_icon_foreground_inset: 0
   adaptive_icon_monochrome: assets/images/kachat-monochrome.png

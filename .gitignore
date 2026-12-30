@@ -26,3 +26,6 @@ flutter/android/.kotlin/
 # Rust prototype build artifacts
 rust-prototypes/mesh_frag/crate/target/
 rust-prototypes/mesh_frag/dart_baseline/.dart_tool/
+# Generated from pinned TinyASR upstream source/model by tools/build-tinyasr.sh.
+/flutter/assets/tinyasr/*.gz
+/flutter/android/app/src/main/jniLibs/*/libtinyasr.so
