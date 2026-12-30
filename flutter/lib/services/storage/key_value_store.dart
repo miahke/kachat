@@ -11,6 +11,8 @@ class KeyValueStore {
 
   final SharedPreferences _prefs;
 
+  bool get isRevoked => _dead(_prefs);
+
   static Future<KeyValueStore> open() async {
     final prefs = await SharedPreferences.getInstance();
     return KeyValueStore(prefs);

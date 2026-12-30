@@ -22,6 +22,14 @@ cd android
 ./gradlew :app:testDebugUnitTest
 ```
 
+For Android builds that include offline dictation, first run
+`tools/build-tinyasr.sh` with the pinned Android NDK and Rust toolchain. This
+fetches the Apache-2.0 TinyASR source at its pinned commit, checks the exact two
+model archives, and builds the C API for all app ABIs. The release workflow runs
+this step and verifies the library and model hashes in each packaged APK. A
+source-only Flutter test run does not require the generated binaries. See
+[third-party notices](../third_party/tinyasr/README.md).
+
 The checksum script verifies the bundled Arti libraries against
 `third_party/tor/SHA256SUMS`. See [Tor component notes](../third_party/tor/README.md)
 for source pins and native rebuild instructions. A successful checksum or unit

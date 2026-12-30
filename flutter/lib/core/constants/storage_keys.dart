@@ -30,6 +30,7 @@ class StorageKeys {
 
   // Vault
   static const vaultEnabled = 'nym_vault_enabled';
+  static const vaultEnablePending = 'nym_vault_enable_pending';
   static const vaultMethod = 'nym_vault_method';
   static const vaultSalt = 'nym_vault_salt';
   static const vaultCred = 'nym_vault_cred';

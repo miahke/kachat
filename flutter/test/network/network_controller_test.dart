@@ -28,6 +28,7 @@ void main() {
         messenger.setMockMethodCallHandler(channel, null);
       });
       expect(controller.reportedRoute, isNull);
+      expect(controller.nativeNetworkAllowed, isFalse);
       await controller.initialize();
       expect(controller.reportedRoute, isNull);
       expect(controller.state, 'ERROR');
@@ -83,7 +84,7 @@ void main() {
           started.complete();
           return stale.future;
         case 'direct':
-          return {'selected': false, 'state': 'STOPPED'};
+          return {'selected': false, 'route': 'DIRECT', 'state': 'STOPPED'};
         default:
           throw StateError('Unexpected method');
       }
@@ -118,7 +119,7 @@ void main() {
       messenger.setMockMethodCallHandler(channel, (call) async {
         switch (call.method) {
           case 'initialize':
-            return {'selected': false, 'state': 'STOPPED'};
+            return {'selected': false, 'route': 'DIRECT', 'state': 'STOPPED'};
           case 'snapshot':
             snapshotStarted.complete();
             return staleSnapshot.future;
@@ -145,7 +146,11 @@ void main() {
       await snapshotStarted.future;
       await controller.command('connectProxy', {'type': 'SOCKS5'});
       expect(controller.selected, true);
-      staleSnapshot.complete({'selected': false, 'state': 'STOPPED'});
+      staleSnapshot.complete({
+        'selected': false,
+        'route': 'DIRECT',
+        'state': 'STOPPED',
+      });
       await pending;
       expect(controller.selected, true);
       expect(controller.nativeNetworkAllowed, false);
@@ -197,7 +202,7 @@ void main() {
             message: 'Некорректная строка моста: 1',
           );
         }
-        return {'selected': false, 'state': 'STOPPED'};
+        return {'selected': false, 'route': 'DIRECT', 'state': 'STOPPED'};
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       final controller = NetworkController(
@@ -213,6 +218,42 @@ void main() {
       expect(methods, ['validateTor']);
       expect(controller.error, contains('мост'));
       expect(controller.busy, false);
+    },
+  );
+
+  test(
+    'malformed direct snapshot fails closed and never enables native traffic',
+    () async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var snapshot = <String, dynamic>{
+        'selected': false,
+        'route': 'DIRECT',
+        'state': 'STOPPED',
+      };
+      messenger.setMockMethodCallHandler(channel, (_) async => snapshot);
+      final original = HttpOverrides.current;
+      final controller = NetworkController(
+        channel: channel,
+        supported: () => true,
+      );
+      addTearDown(() {
+        controller.dispose();
+        HttpOverrides.global = original;
+        messenger.setMockMethodCallHandler(channel, null);
+      });
+      await controller.initialize();
+      expect(controller.nativeNetworkAllowed, isTrue);
+      snapshot = {'selected': false, 'route': 'TOR', 'state': 'READY'};
+      await controller.refresh();
+      expect(controller.nativeNetworkAllowed, isFalse);
+      expect(controller.state, 'ERROR');
+      snapshot = {'selected': false, 'state': 'STOPPED'};
+      await controller.refresh();
+      expect(controller.nativeNetworkAllowed, isFalse);
+      snapshot = {'selected': false, 'route': 'DIRECT', 'state': 'STOPPED'};
+      await controller.refresh();
+      expect(controller.nativeNetworkAllowed, isTrue);
     },
   );
 }

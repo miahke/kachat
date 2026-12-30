@@ -20,6 +20,8 @@ AGPL-3.0 terms are retained in [LICENSE](LICENSE) and [NOTICE](NOTICE).
   SOCKS imports. MTProto and Shadowsocks are separate unsupported protocols.
 - Local per-account archive for chats, groups and channels, themes, Russian UI,
   and a lighter adaptive launcher icon with a themed-icon layer.
+- Offline Android dictation (TinyASR, bundled Russian/English/Ukrainian model),
+  with user-controlled recording and editable draft insertion. No speech API.
 - Store and payment functions are available in Information behind safety
   confirmations. Independently review recipients, invoices and amounts:
   payments may be irreversible and refunds are not guaranteed.
@@ -36,3 +38,11 @@ alone do not establish device performance, live network availability or security
 
 Original upstream documentation is retained in
 [docs/upstream/NYM-README.md](docs/upstream/NYM-README.md).
+
+## AI-assisted development
+
+Some changes were developed with assistance from Pupe (a ChatGPT Dot by OpenAI).
+Pupe has no separate GitHub contributor profile. Some historical AI-assisted
+commits used incorrect Git author metadata; the unrelated GitHub profile linked
+by that metadata should not be understood as the AI assistant or credited for
+those changes. This clarification does not change upstream licensing or notices.

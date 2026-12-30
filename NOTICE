@@ -96,3 +96,7 @@ Modified 2026-12-12: guard pending bot, anonymous and file-share actions against
 Rust dependency license texts are provided in third_party/rust-licenses/.
 
 Modified 2026-12-18: removed qWDTT/VK transport, profiles, administration and deployer code and server components; Tor and external proxy support are retained.
+
+Modified 2026-12-30: persist and verify identity encryption metadata before encrypting secrets; resume interrupted first setup using its original factor, reject locked or revoked-scope secret writes and block inconsistent network state.
+
+Modified 2026-12-30: added an adaptive cat-terminal launcher icon and local Android dictation using TinyASR, licensed Apache-2.0, by Dmytro Karaush / Telegram Messenger (https://github.com/dkaraush/tinyasr). The bundled Silero VAD is MIT licensed; see third_party/tinyasr/ for notices and the pinned model revision.

@@ -272,4 +272,52 @@ void main() {
     expect(controller.sent, isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'offline dictation inserts an editable draft and never sends it',
+    (tester) async {
+      late FakeController controller;
+      final container = await _mountComposer(
+        tester,
+        makeController: (ref) => controller = FakeController(ref),
+      );
+      addTearDown(container.dispose);
+      final dynamic state = tester.state(find.byType(Composer));
+      state.debugSetDraft('before');
+      await state.debugDictation(() async => 'private words');
+      expect(state.debugDraftText, 'before private words');
+      expect(controller.sent, isEmpty);
+      expect(controller.sentAnon, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'offline dictation result is discarded after A to B to A switch',
+    (tester) async {
+      late FakeController controller;
+      final container = await _mountComposer(
+        tester,
+        makeController: (ref) => controller = FakeController(ref),
+      );
+      addTearDown(container.dispose);
+      final dynamic state = tester.state(find.byType(Composer));
+      final original = container.read(appStateProvider).view;
+      final speech = Completer<String?>();
+      final Future<void> recognizing = state.debugDictation(
+        () => speech.future,
+      );
+      await tester.pump();
+      container
+          .read(appStateProvider.notifier)
+          .switchView(const ChatView.channel('other'));
+      container.read(appStateProvider.notifier).switchView(original);
+      await tester.pump();
+      speech.complete('only from stale recording');
+      await recognizing;
+      expect(state.debugDraftText, isNot(contains('only from stale recording')));
+      expect(controller.sent, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }

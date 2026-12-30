@@ -15,6 +15,7 @@ import '../../state/app_state.dart';
 import '../../state/nostr_controller.dart';
 import '../../state/settings_provider.dart';
 import '../i18n/i18n.dart';
+import '../identity/vault_settings_modal.dart' show identityVaultProvider;
 import '../toasts/toast_center.dart';
 import 'account_logic.dart';
 import 'account_runtime.dart';
@@ -205,6 +206,11 @@ class AccountSession extends ChangeNotifier implements AccountsController {
         }
         seen = NostrService.recentProcessedWraps(InactiveProbe.seenCap);
         _prefs?.revoke();
+        // A queued identity write must finish or observe the revoked account
+        // before the runtime moves active secure-storage keys to another scope.
+        if (old.exists(identityVaultProvider)) {
+          await old.read(identityVaultProvider).settledWrites;
+        }
         _container = null;
         if (!_disposed) notifyListeners();
         final detach = _detach;
