@@ -98,7 +98,10 @@ class LocalDictationCapture {
   bool _stopRequested = false;
   Future<void>? _closing;
 
-  Future<bool> start({required void Function() onLimit}) async {
+  Future<bool> start({
+    required void Function() onLimit,
+    void Function(Uint8List)? onPcm,
+  }) async {
     if (_closed || _started) return false;
     if (!await _recorder.hasPermission() || _closed) return false;
     final stream = await _recorder.startStream(
@@ -120,11 +123,11 @@ class LocalDictationCapture {
         if (_closed || _stopRequested) return;
         final remaining = dictationMaxBytes - _audio.length;
         if (remaining > 0) {
-          _audio.add(
-            chunk.length <= remaining
-                ? chunk
-                : Uint8List.sublistView(chunk, 0, remaining),
-          );
+          final accepted = chunk.length <= remaining
+              ? chunk
+              : Uint8List.sublistView(chunk, 0, remaining);
+          _audio.add(accepted);
+          onPcm?.call(accepted);
         }
         if (_audio.length >= dictationMaxBytes) {
           _stopRequested = true;

@@ -1,0 +1,30 @@
+name: Kachat dictation checks
+on:
+  pull_request:
+    paths:
+      - 'flutter/lib/features/dictation/**'
+      - 'flutter/lib/widgets/chat/composer.dart'
+      - 'flutter/test/dictation/**'
+      - 'flutter/test/composer_view_safety_test.dart'
+      - '.github/workflows/dictation-check.yml'
+permissions:
+  contents: read
+jobs:
+  flutter:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Flutter
+        run: |
+          sdk="$RUNNER_TEMP/flutter-sdk"
+          git clone --quiet --depth 1 --branch 3.47.9 https://github.com/flutter/flutter.git "$sdk"
+          test "$(git -C "$sdk" rev-parse HEAD)" = c197ca5199e9ee5661e865596c9c07294dfab51c
+          printf '%s\n' "$sdk/bin" >> "$GITHUB_PATH"
+      - name: Analyze and test
+        working-directory: flutter
+        run: |
+          flutter analyze
+          flutter test --reporter expanded

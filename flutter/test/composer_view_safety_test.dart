@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nym_bar/core/theme/nym_colors.dart';
 import 'package:nym_bar/core/theme/nym_theme.dart';
 import 'package:nym_bar/features/ai_consent/ai_consent.dart';
+import 'package:nym_bar/features/dictation/live_dictation.dart';
 import 'package:nym_bar/services/nostr/identity_service.dart';
 import 'package:nym_bar/services/storage/key_value_store.dart';
 import 'package:nym_bar/state/app_state.dart';
@@ -16,6 +17,20 @@ import 'package:nym_bar/state/nostr_controller.dart';
 import 'package:nym_bar/widgets/chat/composer.dart';
 import 'package:nym_bar/widgets/chat/composer_format.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class FakeLiveDictation implements LiveDictationHandle {
+  FakeLiveDictation(this.onText);
+  final void Function(String) onText;
+  bool closed = false;
+  @override
+  Future<bool> start() async => true;
+  @override
+  Future<void> finish() async => onText('final words');
+  @override
+  Future<void> close() async {
+    closed = true;
+  }
+}
 
 class FakeController extends NostrController {
   FakeController(super.ref);
@@ -315,8 +330,81 @@ void main() {
       await tester.pump();
       speech.complete('only from stale recording');
       await recognizing;
-      expect(state.debugDraftText, isNot(contains('only from stale recording')));
+      expect(
+        state.debugDraftText,
+        isNot(contains('only from stale recording')),
+      );
       expect(controller.sent, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+  testWidgets('live dictation revises the message field without sending', (
+    tester,
+  ) async {
+    late FakeController controller;
+    final container = await _mountComposer(
+      tester,
+      makeController: (ref) => controller = FakeController(ref),
+    );
+    addTearDown(container.dispose);
+    final dynamic state = tester.state(find.byType(Composer));
+    state.debugSetDraft('before');
+    late FakeLiveDictation fake;
+    await state.debugStartLiveDictation(
+      ({
+        required String language,
+        required void Function(String) onText,
+        required void Function() onLimit,
+        required void Function() onFailure,
+      }) => fake = FakeLiveDictation(onText),
+    );
+    fake.onText('first');
+    expect(state.debugDraftText, 'before first');
+    fake.onText('first revision');
+    expect(state.debugDraftText, 'before first revision');
+    await state.debugSend();
+    await state.debugSendAnon();
+    expect(controller.sent, isEmpty);
+    expect(controller.sentAnon, isEmpty);
+    await state.debugFinishLiveDictation();
+    expect(state.debugDraftText, 'before final words');
+    expect(fake.closed, isTrue);
+    expect(controller.sent, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'live dictation ignores stale callbacks after view changes and edits',
+    (tester) async {
+      final container = await _mountComposer(
+        tester,
+        makeController: (ref) => FakeController(ref),
+      );
+      addTearDown(container.dispose);
+      final dynamic state = tester.state(find.byType(Composer));
+      final original = container.read(appStateProvider).view;
+      late FakeLiveDictation fake;
+      LiveDictationHandle factory({
+        required String language,
+        required void Function(String) onText,
+        required void Function() onLimit,
+        required void Function() onFailure,
+      }) => fake = FakeLiveDictation(onText);
+      await state.debugStartLiveDictation(factory);
+      fake.onText('one');
+      container
+          .read(appStateProvider.notifier)
+          .switchView(const ChatView.channel('other'));
+      container.read(appStateProvider.notifier).switchView(original);
+      await tester.pump();
+      fake.onText('stale words');
+      expect(state.debugDraftText, isNot(contains('stale words')));
+      expect(fake.closed, isTrue);
+      await state.debugStartLiveDictation(factory);
+      state.debugSetDraft('manual revision');
+      fake.onText('not allowed to overwrite');
+      expect(state.debugDraftText, 'manual revision');
+      expect(fake.closed, isTrue);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
