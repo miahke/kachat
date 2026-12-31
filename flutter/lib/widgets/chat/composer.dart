@@ -3709,8 +3709,11 @@ class _ComposerState extends ConsumerState<Composer>
       },
       onLimit: () {
         if (mounted && identical(_liveDictation, live)) {
-          if (_dictationReady) unawaited(_finishLiveDictation());
-          else _cancelLiveDictation();
+          if (_dictationReady) {
+            unawaited(_finishLiveDictation());
+          } else {
+            _cancelLiveDictation();
+          }
         }
       },
       onFailure: () {

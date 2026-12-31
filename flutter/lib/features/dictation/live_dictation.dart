@@ -179,8 +179,9 @@ Future<void> _recognize((SendPort, String, String, String) args) async {
         reply.send(true);
         break;
       }
-      if (command is! TransferableTypedData)
+      if (command is! TransferableTypedData) {
         throw StateError('Invalid ASR command');
+      }
       final bytes = command.materialize().asUint8List();
       try {
         String? text;

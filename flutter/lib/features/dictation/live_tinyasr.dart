@@ -134,8 +134,9 @@ class NativeLiveTinyAsr {
       if (_model == nullptr) throw StateError('Could not load TinyASR model');
       threads(_model, 2);
       _session = open(_model, lang, nullptr, 4, 0, err, 512);
-      if (_session == nullptr)
+      if (_session == nullptr) {
         throw StateError('Could not initialize live TinyASR');
+      }
       _samples = calloc<Float>(dictationSampleRate);
     } catch (_) {
       close();
