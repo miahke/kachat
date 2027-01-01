@@ -49,7 +49,8 @@ import '../../features/send_as/send_as_service.dart' show SendAsResult;
 import '../../features/accounts/account_host.dart' show accountsProvider;
 import '../../services/relay/queued_sends.dart';
 import '../../features/dm_polls/dm_polls_providers.dart';
-import '../../features/dictation/dictation_dialog.dart';
+import '../../features/dictation/live_dictation.dart';
+import '../../features/dictation/tinyasr_native.dart';
 import '../../features/dictation/draft_insert.dart';
 import '../../features/dm_polls/dm_polls_service.dart' show DmPollsService;
 import '../../features/emoji/custom_emoji.dart';
@@ -151,6 +152,7 @@ class _ComposerState extends ConsumerState<Composer>
   late final ValueNotifier<int> _viewSwitches;
 
   void _invalidateViewWork() {
+    _cancelLiveDictation(refresh: false);
     _uploadCancelled = true;
     _endAllUploadActivities();
     _attachments.clear();
@@ -393,7 +395,7 @@ class _ComposerState extends ConsumerState<Composer>
   }
 
   Future<bool> _startVoice() async {
-    if (_dictationOpen) return false;
+    if (_dictationOpen || _dictationClosing) return false;
     if (_voice != null) return true;
     final st = _mediaFeature('voice');
     if (st.level == MediaFeatureLevel.off) {
@@ -585,6 +587,7 @@ class _ComposerState extends ConsumerState<Composer>
 
   @override
   void dispose() {
+    _cancelLiveDictation(refresh: false);
     _viewSwitches.removeListener(_invalidateViewWork);
     final hintTop = _hintTop;
     final reported = _hintReported;
@@ -1443,6 +1446,7 @@ class _ComposerState extends ConsumerState<Composer>
   }
 
   Future<void> _send() async {
+    if (_dictationOpen) return;
     final epoch = _viewSwitches.value;
     final view = _chatView();
     final typed = _draftText();
@@ -1582,6 +1586,7 @@ class _ComposerState extends ConsumerState<Composer>
   }
 
   Future<void> _sendAnon() async {
+    if (_dictationOpen) return;
     final epoch = _viewSwitches.value;
     final view = _chatView();
     final controller = ref.read(nostrControllerProvider);
@@ -1632,6 +1637,7 @@ class _ComposerState extends ConsumerState<Composer>
   }
 
   void _openSendLater() {
+    if (_dictationOpen) return;
     if (_pendingEdit != null) return;
     if (hasPendingUploads) {
       _onSystemMessage(
@@ -2011,6 +2017,12 @@ class _ComposerState extends ConsumerState<Composer>
     ref.listen(currentViewProvider, (prev, next) {
       if (prev == next) return;
       _onViewSwitched(next);
+    });
+    ref.listen(activeThreadProvider, (prev, next) {
+      if (prev != next) _cancelLiveDictation(refresh: false);
+    });
+    ref.listen(nostrControllerProvider, (prev, next) {
+      if (!identical(prev, next)) _cancelLiveDictation(refresh: false);
     });
 
     // `compact` spans <=1024, so the phone padding keys off the real 768px width.
@@ -2694,6 +2706,7 @@ class _ComposerState extends ConsumerState<Composer>
       // Deletes a hidden markdown marker as a whole rather than one invisible char at a time.
       inputFormatters: const [RichMarkerDeleteFormatter()],
       onChanged: (_) {
+        _cancelLiveDictation();
         _onInputChanged();
         // `sendTypingStart` self-throttles and gates itself, so calling it per keystroke is safe.
         final meshBridge = ref.read(meshControllerProvider.notifier).bridge;
@@ -3304,6 +3317,7 @@ class _ComposerState extends ConsumerState<Composer>
   }
 
   Future<void> _openSendMenu() async {
+    if (_dictationOpen) return;
     final asRows = await _sendAsRows();
     if (!mounted) return;
     final index = ref.read(accountsProvider)?.changes.value;
@@ -3324,7 +3338,7 @@ class _ComposerState extends ConsumerState<Composer>
       ],
       anchor: globalRectOf(_sendSplitKey),
     );
-    if (!mounted) return;
+    if (!mounted || _dictationOpen) return;
     if (id == null) {
       if (_sendMenuFocus.context != null) {
         _sendMenuFocus.requestFocus();
@@ -3391,8 +3405,9 @@ class _ComposerState extends ConsumerState<Composer>
   }
 
   Future<void> _sendAs(String accountId) async {
+    if (_dictationOpen) return;
     final rows = await _sendAsRows();
-    if (!mounted) return;
+    if (!mounted || _dictationOpen) return;
     final row = rows.where((r) => r.account == accountId).firstOrNull;
     if (row == null) {
       _onSystemMessage(tr(SendAsStrings.removed));
@@ -3554,7 +3569,7 @@ class _ComposerState extends ConsumerState<Composer>
     if (action == 'mic') return _micButton(bare: bare);
     return _SendButton(
       key: _sendSplitKey,
-      enabled: sendEnabled,
+      enabled: sendEnabled && !_dictationOpen,
       onTap: _send,
       onMenu: () => unawaited(_openSendMenu()),
       menuFocus: _sendMenuFocus,
@@ -3571,17 +3586,169 @@ class _ComposerState extends ConsumerState<Composer>
   bool get _dictationSupported => defaultTargetPlatform == TargetPlatform.android;
   bool _dictationOpen = false;
 
-  Widget _dictationButton({double bare = 0}) => _IconBtn(
+  LiveDictationHandle? _liveDictation;
+  bool _dictationFinishing = false;
+  bool _dictationReady = false;
+  bool _dictationClosing = false;
+  String _dictationLanguage = 'ru';
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached ||
+        state == AppLifecycleState.hidden ||
+        (state == AppLifecycleState.inactive && _dictationReady)) {
+      _cancelLiveDictation();
+    }
+  }
+
+  void _cancelLiveDictation({bool refresh = true}) {
+    final live = _liveDictation;
+    if (live == null) return;
+    _liveDictation = null;
+    _dictationReady = false;
+    _dictationFinishing = false;
+    _dictationOpen = false;
+    _dictationClosing = true;
+    unawaited(live.close().whenComplete(() {
+      _dictationClosing = false;
+      if (mounted) setState(() {});
+    }));
+    if (refresh && mounted) setState(() {});
+  }
+
+  Future<void> _chooseDictationLanguage() async {
+    if (_dictationOpen || _dictationClosing || !mounted) return;
+    final next = await showModalBottomSheet<String>(
+      context: context,
+      builder: (context) => SafeArea(child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [for (final entry in dictationLanguages.entries)
+          ListTile(title: Text(entry.value), selected: entry.key == _dictationLanguage,
+            onTap: () => Navigator.pop(context, entry.key)),
+        ],
+      )),
+    );
+    if (mounted && !_dictationOpen && next != null) {
+      setState(() => _dictationLanguage = next);
+    }
+  }
+
+  Widget _dictationButton({double bare = 0}) => GestureDetector(
+      onLongPress: _dictationOpen ? null : () => unawaited(_chooseDictationLanguage()),
+      child: _IconBtn(
         key: const ValueKey('offlineDictationBtn'),
         svg: ComposerIcons.dictation,
-        tooltip: tr('Offline dictation'),
-        enabled: !_dictationOpen && _voice == null,
+        tooltip: _dictationOpen
+            ? tr(_dictationFinishing ? 'Recognizing on this device…' : _dictationReady ? 'Stop recording' : 'Preparing local model…')
+            : '${tr('Offline dictation')} · ${dictationLanguages[_dictationLanguage]}',
+        enabled: !_dictationClosing && !_dictationFinishing && _voice == null,
+        active: _dictationOpen,
         bare: bare,
-        onTap: () => unawaited(_openDictation()),
-      );
+        onTap: () {
+          if (_liveDictation != null) {
+            if (_dictationReady) {
+              unawaited(_finishLiveDictation());
+            } else {
+              _cancelLiveDictation();
+            }
+          } else {
+            unawaited(_openDictation());
+          }
+        },
+      ));
+
+  Future<void> _finishLiveDictation() async {
+    final live = _liveDictation;
+    if (live == null || _dictationFinishing || !_dictationReady) return;
+    setState(() => _dictationFinishing = true);
+    try {
+      await live.finish();
+    } catch (_) {
+      if (mounted && identical(_liveDictation, live)) {
+        _onSystemMessage(tr('Local recognition failed. No audio was sent.'));
+      }
+    } finally {
+      if (identical(_liveDictation, live)) _cancelLiveDictation();
+    }
+  }
+
+  @visibleForTesting
+  Future<void> debugStartLiveDictation(LiveDictationFactory factory) =>
+      _startLiveDictation(factory: factory);
+
+  @visibleForTesting
+  Future<void> debugFinishLiveDictation() => _finishLiveDictation();
+
+  Future<void> _startLiveDictation({LiveDictationFactory? factory}) async {
+    if (_dictationOpen || _dictationClosing || _voice != null) return;
+    final view = _chatView();
+    final epoch = _viewSwitches.value;
+    final controller = ref.read(nostrControllerProvider);
+    final identity = controller.identity;
+    final scope = controller.aiConsentScope;
+    final threadEpoch = controller.activeThreadEpoch;
+    bool current() => _viewIsCurrent(epoch, view, controller: controller,
+        identity: identity, controllerScope: scope, threadEpoch: threadEpoch);
+    final base = _controller.value;
+    var expected = base.text;
+    late final LiveDictationHandle live;
+    live = (factory ?? LiveDictation.new)(
+      language: _dictationLanguage,
+      onText: (text) {
+        if (!identical(_liveDictation, live)) return;
+        if (!current() || _controller.text != expected) {
+          _cancelLiveDictation();
+          return;
+        }
+        final next = insertDictationDraft(base, text);
+        if (next.text == expected) return;
+        _controller.value = next;
+        _onInputChanged();
+        expected = _controller.text;
+      },
+      onLimit: () {
+        if (mounted && identical(_liveDictation, live)) {
+          if (_dictationReady) {
+            unawaited(_finishLiveDictation());
+          } else {
+            _cancelLiveDictation();
+          }
+        }
+      },
+      onFailure: () {
+        if (mounted && identical(_liveDictation, live)) {
+          _cancelLiveDictation();
+          _onSystemMessage(tr('Local recognition failed. No audio was sent.'));
+        }
+      },
+    );
+    setState(() {
+      _liveDictation = live;
+      _dictationOpen = true;
+      _dictationReady = false;
+      _dictationFinishing = false;
+    });
+    try {
+      final started = await live.start();
+      if (!mounted || !identical(_liveDictation, live)) return;
+      if (!started || !current() || _controller.text != expected) {
+        _cancelLiveDictation();
+        if (!started && current()) _onSystemMessage(tr('Microphone access is unavailable.'));
+        return;
+      }
+      setState(() => _dictationReady = true);
+    } catch (_) {
+      if (mounted && identical(_liveDictation, live)) {
+        _cancelLiveDictation();
+        _onSystemMessage(tr('The local dictation model or microphone is unavailable. No audio was sent.'));
+      }
+    }
+  }
 
   Future<void> _openDictation({Future<String?> Function()? prompt}) async {
-    if (!_dictationSupported || _dictationOpen || _voice != null) return;
+    if (!_dictationSupported || _dictationOpen || _dictationClosing || _voice != null) return;
+    if (prompt == null) return _startLiveDictation();
     final view = _chatView();
     final epoch = _viewSwitches.value;
     final controller = ref.read(nostrControllerProvider);
@@ -3590,8 +3757,7 @@ class _ComposerState extends ConsumerState<Composer>
     final threadEpoch = controller.activeThreadEpoch;
     setState(() => _dictationOpen = true);
     try {
-      final text = await (prompt?.call() ??
-          showLocalDictation(context, conversationChanges: _viewSwitches));
+      final text = await prompt();
       if (text == null || text.trim().isEmpty ||
           !_viewIsCurrent(epoch, view, controller: controller, identity: identity,
               controllerScope: scope, threadEpoch: threadEpoch)) {

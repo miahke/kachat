@@ -100,3 +100,5 @@ Modified 2026-12-18: removed qWDTT/VK transport, profiles, administration and de
 Modified 2026-12-30: persist and verify identity encryption metadata before encrypting secrets; resume interrupted first setup using its original factor, reject locked or revoked-scope secret writes and block inconsistent network state.
 
 Modified 2026-12-30: added an adaptive cat-terminal launcher icon and local Android dictation using TinyASR, licensed Apache-2.0, by Dmytro Karaush / Telegram Messenger (https://github.com/dkaraush/tinyasr). The bundled Silero VAD is MIT licensed; see third_party/tinyasr/ for notices and the pinned model revision.
+
+Modified 2026-12-31: changed local TinyASR composer dictation to use the native v10 live session with replaceable partial hypotheses, explicit microphone activation, and no cloud or automatic sending. Original Nymchat attribution retained.

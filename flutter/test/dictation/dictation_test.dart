@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nym_bar/features/dictation/draft_insert.dart';
+import 'package:nym_bar/features/dictation/live_tinyasr.dart';
 import 'package:nym_bar/features/dictation/tinyasr_native.dart';
 
 void main() {
@@ -65,6 +66,31 @@ void main() {
       throwsArgumentError,
     );
   });
+  test('live partials replace previous hypotheses and preserve commits', () {
+    final t = LiveTranscript();
+    expect(
+      t.apply('[{"type":"partial","open":[{"text":"Прив"}],"tail":[]}]'),
+      'Прив',
+    );
+    expect(
+      t.apply(
+        '[{"type":"partial","open":[{"text":"Привет"}],"tail":[{"text":"мир"}]}]',
+      ),
+      'Привет мир',
+    );
+    expect(
+      t.apply(
+        '[{"type":"commit","words":[{"text":"Привет"},{"text":",","join":true}]},{"type":"partial","open":[{"text":"мир"}],"tail":[]}]',
+      ),
+      'Привет, мир',
+    );
+    expect(
+      t.apply('[{"type":"commit","words":[{"text":"мир!"}]}]'),
+      'Привет, мир!',
+    );
+    expect(t.apply('[]'), 'Привет, мир!');
+    expect(t.apply('[{"type":"replace","words":[{"text":"Итог"}]}]'), 'Итог');
+  });
   final env = Platform.environment;
   final native = env['KACHAT_TINYASR_HOST_LIB'];
   test(
@@ -98,6 +124,39 @@ void main() {
       );
       expect(words.toLowerCase(), contains('темноте'));
       expect(words.toLowerCase(), contains('добычу'));
+    },
+    skip: native == null || russian == null
+        ? 'Set optional Russian FLEURS fixture.'
+        : false,
+  );
+  test(
+    'real TinyASR emits live partial text before finish',
+    () {
+      final recognizer = NativeLiveTinyAsr(
+        libraryPath: native!,
+        modelPath: env['KACHAT_TINYASR_TEST_MODEL']!,
+        vadPath: env['KACHAT_TINYASR_TEST_VAD']!,
+        language: 'ru',
+      );
+      try {
+        final pcm = File(russian!).readAsBytesSync();
+        var live = '';
+        for (var start = 0; start < pcm.length; start += 10240) {
+          live = recognizer.push(
+            Uint8List.sublistView(
+              pcm,
+              start,
+              (start + 10240).clamp(0, pcm.length).toInt(),
+            ),
+          );
+        }
+        expect(live, isNotEmpty);
+        final result = recognizer.finish().toLowerCase();
+        expect(result, contains('темноте'));
+        expect(result, contains('добычу'));
+      } finally {
+        recognizer.close();
+      }
     },
     skip: native == null || russian == null
         ? 'Set optional Russian FLEURS fixture.'

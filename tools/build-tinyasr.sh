@@ -40,6 +40,9 @@ for entry in 'aarch64-linux-android:arm64-v8a:aarch64-linux-android29' 'armv7-li
   "$llvm/llvm-strip" --strip-unneeded "$out"
   "$llvm/llvm-nm" --dynamic --defined-only "$out" | grep -q ' T tinyasr_load_file$'
   "$llvm/llvm-nm" --dynamic --defined-only "$out" | grep -q ' T tinyasr_file_next$'
+  for symbol in tinyasr_session_new tinyasr_session_push tinyasr_session_finish tinyasr_session_free; do
+    "$llvm/llvm-nm" --dynamic --defined-only "$out" | grep -q " T $symbol$"
+  done
   "$llvm/llvm-readelf" -h "$out" | grep 'Machine:'
 done
 install -m 0644 "$source_dir/models/en-ru-uk.tzf.gz" "$root/flutter/assets/tinyasr/en-ru-uk.tzf.gz"
