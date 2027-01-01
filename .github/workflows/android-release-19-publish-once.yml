@@ -1,0 +1,123 @@
+name: Kachat .19 one-time publication
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/android-release-19-publish-once.yml'
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: kachat-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'miahke/kachat' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      VERIFIED_SHA: 21f9e4ff4a514f87335dc9bbddb7c71d7b20d100
+      RELEASE_CERT_SHA256: 1b3d863694156be2078b1d8a7bc1d2b692e4d93068b841e9638c16494c59d719
+      RELEASE_TAG: kachat-v3.75.545.19
+      GH_REPO: miahke/kachat
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Confirm exact verified source and artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$VERIFIED_SHA"
+          test "$(git diff --name-only "$VERIFIED_SHA" HEAD)" = '.github/workflows/android-release-19-publish-once.yml'
+          test "$(gh release view --json tagName --jq .tagName)" = 'kachat-v3.75.545.18'
+          git fetch --no-tags origin refs/tags/kachat-v3.75.545.18:refs/tags/kachat-v3.75.545.18
+          git merge-base --is-ancestor kachat-v3.75.545.18 "$VERIFIED_SHA"
+          test "$(git show "$VERIFIED_SHA:flutter/pubspec.yaml" | grep '^version:')" = 'version: 3.75.545-kachat.19+897'
+          rc=0
+          git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_TAG" >/dev/null || rc=$?
+          test "$rc" = 2
+          gh api "repos/$GH_REPO/actions/runs/53061101043" |
+            jq -e --arg sha "$VERIFIED_SHA" '.id == 53061101043 and .workflow_id == 476210958 and .head_sha == $sha and .head_branch == "main" and .event == "push" and .conclusion == "success" and .repository.full_name == "miahke/kachat" and .name == "Kachat .19 one-time signed verification" and .path == ".github/workflows/android-release-19-once.yml"'
+          gh api "repos/$GH_REPO/actions/runs/53061101043/artifacts" |
+            jq -e --arg sha "$VERIFIED_SHA" '.total_count == 1 and (.artifacts[0] | .id == 18370028286 and .name == "verified-android-apks" and .expired == false and .digest == "sha256:398c9f60fbfd7feeb3b57c704933f09934f0d889d6f7a01f7a327ca84a3853c8" and .workflow_run.head_sha == $sha)'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: verified-android-apks
+          run-id: 53061101043
+          github-token: ${{ github.token }}
+          path: release-output
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Recheck all signed release files
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:?}/build-tools/36.0.0"
+          if [[ ! -x "$sdk/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.0.0'
+          fi
+          cd release-output
+          test "$(find . -maxdepth 1 -type f | wc -l)" = 6
+          test "$(find . -mindepth 1 -maxdepth 1 | wc -l)" = 6
+          printf 'Source commit: %s\nCertificate SHA-256: %s\n' "$VERIFIED_SHA" "$RELEASE_CERT_SHA256" | cmp - verification.txt
+          sha256sum --strict -c SHA256SUMS
+          for abi in armeabi-v7a arm64-v8a x86_64; do
+            apk="$RELEASE_TAG-$abi.apk"
+            test -f "$apk"
+            grep -Eq "^[0-9a-f]{64}  \\./$apk$" SHA256SUMS
+            report=$("$sdk/apksigner" verify --print-certs "$apk")
+            digest=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print tolower($NF) }' <<< "$report")
+            test "$digest" = "$RELEASE_CERT_SHA256"
+            "$sdk/zipalign" -c -P 16 4 "$apk"
+            case "$abi" in armeabi-v7a) code=1897 ;; arm64-v8a) code=2897 ;; x86_64) code=4897 ;; esac
+            package=$("$sdk/aapt2" dump badging "$apk" | sed -n '1p')
+            [[ "$package" == "package: name='com.panchat.nym' versionCode='$code' versionName='3.75.545-kachat.19'"* ]]
+            python3 - "$apk" "$abi" <<'PY'
+          import hashlib, sys, zipfile
+          apk, abi = sys.argv[1:]
+          expected = {
+              'assets/flutter_assets/assets/tinyasr/en-ru-uk.tzf.gz': '5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53',
+              'assets/flutter_assets/assets/tinyasr/silero_vad.onnx.gz': '4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13',
+          }
+          with zipfile.ZipFile(apk) as z:
+              assert z.getinfo(f'lib/{abi}/libtinyasr.so').file_size > 0
+              for path, digest in expected.items():
+                  assert hashlib.sha256(z.read(path)).hexdigest() == digest, path
+          PY
+            echo "Reverified signed release APK: $abi"
+          done
+          test "$(wc -l < SHA256SUMS)" = 3
+          test -s RELEASE_NOTES.md
+          git -C .. show "$VERIFIED_SHA:docs/releases/$RELEASE_TAG.md" | cmp - RELEASE_NOTES.md
+      - name: Publish only the verified .19 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh release view --json tagName --jq .tagName)" = 'kachat-v3.75.545.18'
+          cd release-output
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('RELEASE_NOTES.md')
+          old = 'Перед публикацией требуется проверка Flutter, ABI и подписи APK, а также проверка на реальном Android.'
+          new = 'Flutter и Android JVM-тесты, ABI, SHA-256 моделей и APK и релизная подпись проверены в [CI](https://github.com/miahke/kachat/actions/runs/53061101043). Реальное потоковое распознавание на Pixel ещё не проверено; четыре опциональных нативных теста пропущены.'
+          text = p.read_text()
+          assert text.count(old) == 1
+          assert text.count(' (кандидат)') == 1
+          p.write_text(text.replace(old, new).replace(' (кандидат)', ''))
+          PY
+          gh api --method POST "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$RELEASE_TAG" -f "sha=$VERIFIED_SHA" --jq .object.sha | grep -Fx "$VERIFIED_SHA"
+          gh release create "$RELEASE_TAG" ./*.apk SHA256SUMS verification.txt --verify-tag --title 'kachat 3.75.545.19' --notes-file RELEASE_NOTES.md --latest
+          test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = false
+          gh release view "$RELEASE_TAG" --json url,tagName,assets --jq '{url,tagName,files:[.assets[].name]}'
